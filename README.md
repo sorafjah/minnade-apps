@@ -67,7 +67,7 @@ assets/apps.js      アプリの一覧
 | minna-keisan | みんなで計算 | みんなで計算/ |
 | minna-okane | みんなでお金 | みんなでお金/ |
 | minna-graph | みんなでグラフ | みんなでグラフ/ |
-| minna-graph-drill | みんなでグラフ：ドリル | （プロジェクトには未保存） |
+| minna-graph-drill | みんなでグラフ：ドリル（12月1日版） | みんなでグラフドリル/ |
 | minna-rittai | みんなで立体 | みんなで立体/ |
 | minna-kanji | みんなで漢字の読み | （プロジェクトには未保存） |
 | minna-pitagora | みんなでピタゴラ５（スプレッドシートを使わない軽い形） | みんなでピタゴラ/（引き継ぎメモのみ。コードは先生のGAS側） |

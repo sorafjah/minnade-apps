@@ -20,15 +20,20 @@ const CACHE_SEC = 21600; // 6時間
 
 // ジャンル（index.html の GENRES と同じ key）。むずかしさの順
 const GENRES = {
-  bou: { name: '棒グラフ', max: 6 },
-  ore: { name: '折れ線グラフ', max: 6 }
+  bou: { name: '棒グラフ', max: 10 },
+  ore: { name: '折れ線グラフ', max: 9 }
 };
+// 12月1日版でレベルを増やした。前の版のレベル番号（1〜6）を、同じ内容の新しい番号に読みかえる
+//   棒グラフ：新1＝マスを数える（新しい段）、新4〜6＝ちがい①〜③（新しい段）
+//   折れ線グラフ：新3〜5＝ちがい①〜③（新しい段）
+const LV_VER = '2';
+const LV_OLD_TO_NEW = { bou: [0, 2, 3, 7, 8, 9, 10], ore: [0, 1, 2, 6, 7, 8, 9] };
 const GENRE_ORDER = ['bou', 'ore'];
 // 答え方（生徒設定の〈答え方〉列。空らんは、先生が受付で選んだ答え方になる）
 const ANS_NAME = { four: '4択', two: '2択', input: '記述' };
 
 const DEFAULT_SETTINGS = {
-  mode: 'all', genres: ['bou'], level: 2, levelMode: 'all', count: 5,
+  mode: 'all', genres: ['bou'], level: 3, levelMode: 'all', count: 5,
   minutes: 10, order: 'seq', answer: 'four',
   autoLv: true, up: 3, down: 2, master: 20, sometimes: true, rate: 20, ta: true, taSec: 60, next: true, flagN: 3,
   sound: true, kana: 'ruby', guide: 'first', join: 'roster', roster: '', useCode: false
@@ -61,6 +66,38 @@ function setup() {
   sheet_(SHEET_CONF, HEAD_CONF);
   sheet_(SHEET_LOG, HEAD_LOG);
   sheet_(SHEET_SUM, HEAD_SUM);
+  migrateLevels_();
+}
+
+// 前の版のレベル番号を新しい番号に読みかえる（一度だけ。setup と先生画面を開いたときに確かめる）
+// 「生徒設定」タブの〈レベル〉〈前回のレベル〉と、先生が前に選んだレベルを読みかえる。
+// 「記録」「回ごとの記録」タブは、前の番号のまま残す
+function migrateLevels_() {
+  if (props_().getProperty('LV_VER') === LV_VER) return;
+  withLock_(() => {
+    const p = props_();
+    if (p.getProperty('LV_VER') === LV_VER) return;
+    const d = readConf_(), gi = d.col('ジャンル');
+    let changed = false;
+    d.rows.forEach(r => {
+      const map = LV_OLD_TO_NEW[genreKeyOf_(r[gi])];
+      if (!map) return;
+      ['レベル', '前回のレベル'].forEach(h => {
+        const i = d.col(h);
+        if (i < 0) return;
+        const n = num_(r[i]);
+        if (n !== '' && n >= 1 && n <= 6) { r[i] = map[n]; changed = true; }
+      });
+    });
+    if (changed) writeConf_(d);
+    const last = getJSON_('LAST_SETTINGS', null);
+    if (last && last.level) {
+      const g = (Array.isArray(last.genres) && last.genres[0]) || 'bou', map = LV_OLD_TO_NEW[g] || LV_OLD_TO_NEW.bou;
+      const n = parseInt(last.level, 10);
+      if (n >= 1 && n <= 6) { last.level = map[n]; setJSON_('LAST_SETTINGS', last); }
+    }
+    p.setProperty('LV_VER', LV_VER);
+  });
 }
 
 /* ========== スプレッドシート ========== */
@@ -431,6 +468,7 @@ function api_submit(items) {
 /* ========== 先生用 API（先生用のURLを知っている人が呼ぶ。アカウントの確かめはしない） ========== */
 function api_tInit() {
   mustTeacher_();
+  migrateLevels_();
   return {
     settings: sanitize_(getJSON_('LAST_SETTINGS', {})),
     rosters: rosters_(),
