@@ -554,7 +554,8 @@ function writeSummary_(st) {
       const n = t.marks.length, ok = t.marks.filter(m => m === 'o').length;
       rows.push(Object.assign({}, base, {
         '名前': plain_(j.n), '地図の数': st.mapNo, '問題数': n, '正解数': ok, '正答率': n ? Math.round(ok / n * 100) + '%' : '',
-        '最初のレベル': st.level, '最後のレベル': st.level, 'ジャンル': (st.genres || []).map(genreName_).join('、'),
+        '最初のレベル': st.lv0 || st.level, '最後のレベル': st.level, 'レベルの変化': (st.lvHist || []).length > 1 ? st.lvHist.join('→') : '',
+        'ジャンル': (st.genres || []).map(genreName_).join('、'),
         '多かったまちがい': topKeys_(t.types, 2).join('、')
       }));
     });
@@ -979,6 +980,7 @@ function teacherBegin() {
     st.startedAt = Date.now();
     if (st.mode === 'solo') { st.phase = 'play'; return save_(st); }
     newMap_(st);
+    st.lv0 = st.level; st.lvHist = [st.level];
     openQ_(st);
     return save_(st);
   });
@@ -1004,13 +1006,22 @@ function teacherReveal() {
   });
 }
 
-/** 「つぎの問題へ」（4問めのあとは、新しい地図にする） */
-function teacherNext() {
+/** 「つぎの問題へ」（4問めのあとは、新しい地図にする）
+ *  o.d が +1／-1 のときは、レベルを1つ上げる／下げて、つぎの問題から 新しい地図にする（みんなで） */
+function teacherNext(o) {
   checkTeacher_();
   return withLock_(() => {
     const st = getState_();
     if (st.mode !== 'all' || st.phase !== 'reveal') return getPublic_();
-    if (st.qi < 3) st.qi++;
+    const d = o && (+o.d === 1 || +o.d === -1) ? +o.d : 0;
+    const nl = clampLv_((st.level || 4) + d);
+    if (d && nl !== st.level) {
+      // 受付の前の設定のレベルも変える（このあとの地図と、「同じ設定でもう一度」も このレベルになる）
+      const set = prop_('settings', DEF_SET);
+      set.level = nl; setProp_('settings', set);
+      newMap_(st);
+      st.lvHist = (st.lvHist || [st.lv0 || st.level]).concat([nl]);
+    } else if (st.qi < 3) st.qi++;
     else newMap_(st);
     openQ_(st);
     return save_(st);

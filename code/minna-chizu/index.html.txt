@@ -885,7 +885,12 @@ var DEMO = HAS_GAS ? null : (function () {
     },
     teacherClose() { if (st.phase === 'open') st.phase = 'closed'; return pub(); },
     teacherReveal() { if (['open', 'closed'].indexOf(st.phase) < 0 || st.mode !== 'all') return pub(); st.phase = 'reveal'; commit(); return pub(); },
-    teacherNext() { if (st.mode !== 'all' || st.phase !== 'reveal') return pub(); if (st.qi < 3) st.qi++; else newMap(); openQ(); return pub(); },
+    teacherNext(o) {
+      if (st.mode !== 'all' || st.phase !== 'reveal') return pub();
+      const d = o && (+o.d === 1 || +o.d === -1) ? +o.d : 0, nl = Math.max(1, Math.min(6, st.level + d));
+      if (d && nl !== st.level) { set.level = nl; newMap(); } else if (st.qi < 3) st.qi++; else newMap();
+      openQ(); return pub();
+    },
     teacherHint() { if (st.phase === 'open' || st.phase === 'closed') st.hintOn = true; return pub(); },
     teacherEnd() { if (!st.sid) return pub(); if (st.mode === 'all' && (st.phase === 'open' || st.phase === 'closed')) commit(); st.phase = 'end'; return pub(); },
     teacherRestart() { st = Object.assign({}, DEF, { round: st.round }); return pub(); },
@@ -1510,7 +1515,7 @@ const HELP_T = '' +
   '<li>「1. 進め方」（みんなで／ひとりずつ）、「2. ジャンル」（おまかせ／5つのジャンルのどれか／生徒が選ぶ）、「3. レベル」、「4. 答え方」を選びます。</li>' +
   '<li>「5. 生徒の呼び方」（名簿／キャラ／名前なし）と「6. 参加コード」（あり／なし。はじめは「なし」）を選びます。</li>' +
   '<li>「この設定で受付を始める」を押すと、QRコードが出ます。「大きく表示」で、教室の大きな画面に映すと読み取りやすくなります。上の「QRコード」ボタン（問題が出ているときは下の「QRコード」ボタン）で、受付の前やとちゅうでも、いつでも大きく出せます。</li>' +
-  '<li>「この回をはじめる」を押します。<br>みんなで：全員に同じ地図の1問めが出ます。答えた人数を見て「しめきる」→「答え合わせ」→「つぎの問題へ」。4問めのあとは「つぎの地図へ」か「この回を終わる」を押します。答え合わせでは、先生の画面と生徒の画面の地図に、解説の線や丸が出ます。レベル1〜3では「ヒントを出す」で、ヒントを全員の画面に出せます。<br>ひとりずつ：生徒が自分のペースで進みます。決めた時間（はじめは5分）になると、答えている問題が終わったところで結果になります。一覧で進み具合とレベルを見て、終わったら「この回を終わる」を押します。</li>' +
+  '<li>「この回をはじめる」を押します。<br>みんなで：全員に同じ地図の1問めが出ます。答えた人数を見て「しめきる」→「答え合わせ」→「つぎの問題へ」。4問めのあとは「つぎの地図へ」か「この回を終わる」を押します。答え合わせでは、先生の画面と生徒の画面の地図に、解説の線や丸が出ます。答え合わせのあとに「レベル○に上げる」「レベル○に下げる」を押すと、つぎの問題から、そのレベルの新しい地図になります（いまの地図の残りの問題はとばします）。レベル1〜3では「ヒントを出す」で、ヒントを全員の画面に出せます。<br>ひとりずつ：生徒が自分のペースで進みます。決めた時間（はじめは5分）になると、答えている問題が終わったところで結果になります。一覧で進み具合とレベルを見て、終わったら「この回を終わる」を押します。</li>' +
   '<li>終わったあと「同じ設定でもう一度 受付を始める」を押すと、結果の画面で待っていた生徒は自動で次の回に入ります。</li>' +
   '<li>記録は、スプレッドシートの「記録」タブ（1問・1回答ごと）と「まとめ」タブ（1回・1人ごと）で見ます。</li></ol>' +
   '<h3>レベル</h3><ul>' +
@@ -1742,8 +1747,14 @@ function renderFoot(r) {
     h += btn('teacherClose', 'しめきる');
   } else if (phase === 'closed') h = btn('teacherReveal', '答え合わせ');
   else if (phase === 'reveal') {
-    if (st.qi < 3) h = btn('teacherNext', 'つぎの問題へ') + btn('teacherEnd', 'ここで終わる', 'btn-sub', 'もう一度押すと、この回が終わります');
-    else h = btn('teacherNext', 'つぎの地図へ') + btn('teacherEnd', 'この回を終わる', 'btn-sub');
+    // みんなで：先生の見立てで、つぎの問題から レベルを上げる・下げる（新しい地図になる）
+    const lv = st.level || 0;
+    if (st.mode === 'all' && lv) {
+      if (lv > 1) h += H('button', 'btn-sub', esc('レベル' + (lv - 1) + 'に下げる'), 'type="button" data-act="teacherNext" data-d="-1"');
+      if (lv < 6) h += H('button', 'btn-sub', esc('レベル' + (lv + 1) + 'に上げる'), 'type="button" data-act="teacherNext" data-d="1"');
+    }
+    if (st.qi < 3) h += btn('teacherNext', 'つぎの問題へ') + btn('teacherEnd', 'ここで終わる', 'btn-sub', 'もう一度押すと、この回が終わります');
+    else h += btn('teacherNext', 'つぎの地図へ') + btn('teacherEnd', 'この回を終わる', 'btn-sub');
   } else if (phase === 'end') h = btn('teacherStart', '同じ設定でもう一度 受付を始める') + btn('teacherRestart', '設定を変える', 'btn-sub');
   if (st.mode === 'all' && ['open', 'closed', 'reveal'].indexOf(phase) >= 0) h = btn('showQr', 'QRコード', 'btn-sub') + btn('toggleCnt', T.showCnt ? '人数をかくす' : '人数を出す', 'btn-sub') + h;
   setHtml('tFoot', h);
@@ -1790,7 +1801,7 @@ document.addEventListener('click', e => {
     }
     if (b.dataset.act === 'toggleCnt') { T.showCnt = !T.showCnt; T.footKey = ''; if (T.last) renderTeacher(T.last); return; }
     if (b.dataset.act === 'showQr') { T.bigQr = true; if (T.last) renderTeacher(T.last); return; }
-    teacherAct(b.dataset.act);
+    if (b.dataset.d) teacherAct(b.dataset.act, { d: +b.dataset.d }); else teacherAct(b.dataset.act);
     return;
   }
   if (e.target.closest('[data-a="bigqr"]')) { T.bigQr = true; if (T.last) renderTeacher(T.last); return; }
