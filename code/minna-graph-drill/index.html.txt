@@ -1068,7 +1068,7 @@ window.GENRE_ORDER = ['bou', 'ore'];
   };
 
   var ORE_LV = [
-    { theme: 'week', table: true, chart: true, n: 4, step: 1, kinds: ['read'], easy: true, t: '表とグラフを見て気温を読む（4つの点・2択・ヒントあり）' },
+    { theme: 'week', split: true, n: 4, step: 1, kinds: ['read'], easy: true, t: '表だけ・グラフだけで気温を読む（1問ごとに表かグラフのどちらかだけ・4つ・2択・ヒントあり）' },
     { theme: 'week', chart: true, n: 7, step: 1, kinds: ['read', 'max', 'min'], t: '折れ線グラフを読む（1週間・1目もり1度）。値を読む／一番高い・低いのはいつ' },
     { theme: 'week', chart: true, n: 5, step: 1, kinds: ['diffA'], hint: true, dmin: 2, dmax: 8, t: 'ちがい①：色のところを数える（5日分。低いほうの高さに点線、2つのあいだに色の線・ヒントあり）' },
     { theme: 'week', chart: true, n: 7, step: 1, kinds: ['diffB'], hint: true, dmin: 2, dmax: 8, t: 'ちがい②：点線から上の目もりを数える（1週間・点線だけ・ヒントあり）' },
@@ -1136,6 +1136,11 @@ window.GENRE_ORDER = ['bou', 'ore'];
       });
     }
     var m = oreModel(cfg), th = m.th, items = m.items;
+    // 表だけ・グラフだけ を1問ずつ入れかえる（はじめはどちらか）
+    if (cfg.split) {
+      var tbl = prev && prev.g === 'ore' && prev.level === level && prev.m ? !prev.m.table : Math.random() < 0.5;
+      m.table = tbl; m.chart = !tbl;
+    }
     var kind = pick(cfg.kinds);
     if (prev && prev.kind === kind && cfg.kinds.length > 1) kind = pick(cfg.kinds.filter(function (k) { return k !== kind; }));
     var nameOf = function (i) { return items[i].name + th.suffix; };
@@ -1160,7 +1165,8 @@ window.GENRE_ORDER = ['bou', 'ore'];
       q.prompt = fmt(th.tRead, nameOf(i));
       q.answerText = numText(q, q.v);
       q.hi = [i];
-      q.exp = nameOf(i) + 'の {点|てん}は ' + q.v + '{度|ど}の {目|め}もりの ところに あるよ。';
+      q.exp = m.chart ? nameOf(i) + 'の {点|てん}は ' + q.v + '{度|ど}の {目|め}もりの ところに あるよ。'
+        : '{表|ひょう}の ' + nameOf(i) + 'の ところを {見|み}ると ' + q.v + '{度|ど}だよ。';
       cands = numCands(q, q.v, m.step);
       items.forEach(function (it, k) { if (k !== i) cands.push({ v: it.value, type: 'ほかのものを読んだ', text: numText(q, it.value) }); });
     } else if (kind === 'max' || kind === 'min') {
@@ -1239,7 +1245,9 @@ window.GENRE_ORDER = ['bou', 'ore'];
       if (q.kind === 'read') return '{表|ひょう}の いろの ついた ところを ゆびで さして、となりの {数|かず}を {読|よ}んでね。';
       return '{表|ひょう}の {数|かず}を 1つずつ くらべて、{大|おお}きい ほうを さがしてね。';
     }
-    return '{表|ひょう}の いろの ついた ところと、グラフの {点|てん}を くらべて {見|み}てね。';
+    if (q.m && q.m.table && !q.m.chart) return '{表|ひょう}の いろの ついた ところを ゆびで さして、となりの {数|かず}を {読|よ}んでね。';
+    if (q.m && q.m.table) return '{表|ひょう}の いろの ついた ところと、グラフの {点|てん}を くらべて {見|み}てね。';
+    return 'いろの ついた {点|てん}から、よこに ゆびで たどって、{目|め}もりを {読|よ}んでね。';
   }
   function slotsOf(q) { return [{ k: 'v', len: q.v != null && q.v >= 100 ? 3 : 2, post: q.unit }]; }
 
