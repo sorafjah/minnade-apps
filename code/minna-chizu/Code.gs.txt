@@ -1,0 +1,2532 @@
+/**
+ * @OnlyCurrentDoc
+ * みんなで地図（第6版：やさしいレベルを2つ足して レベル1〜6・生徒ごとのジャンル）
+ * 使い方：スプレッドシートの「拡張機能 → Apps Script」に、この「コード.gs」と「index」（HTML）を貼り、はじめに setup を1回実行する。
+ *         生徒用URL＝デプロイしたURL、先生用URL＝末尾に ?page=teacher（?p=teacher でもよい。先生用URLを知っている人が開ける）
+ * 利用条件：授業や校内での利用・改造は自由です。販売や、そのままの再配布はご遠慮ください。
+ *
+ * 地図と問題は、この下の MAPGEN_ が「ジャンル・レベル・たね」から作る（同じたねなら同じ地図）。
+ * 生徒の画面（ひとりずつ）でも同じ MAPGEN_ を使う（doGet で index に入れる）。
+ *
+ * スプレッドシートのタブ
+ *  名簿      ：1行めに名簿の名前、その下に生徒の名前（列ごとに別の名簿）
+ *  生徒設定  ：生徒ごとの答え方（2択・4択・数を入れる。みんなで・ひとりずつの両方で使う）と、
+ *              ジャンル・開始レベル・最低レベル・最高レベル・自動上下（ひとりずつで使う）。先生画面からも変えられる
+ *  記録      ：1問・1回答ごとの記録
+ *  まとめ    ：1回ごとのまとめ（回が終わると生徒ごとに1行）
+ */
+
+const SH = { roster: '名簿', log: '記録', sum: 'まとめ', stu: '生徒設定' };
+const TTL = 21600;
+const TZ = 'Asia/Tokyo';
+const NICKS = ['🐰 うさぎ', '🐶 いぬ', '🐱 ねこ', '🐻 くま', '🐼 パンダ', '🦁 ライオン', '🐯 とら', '🐘 ぞう',
+  '🦒 きりん', '🐵 さる', '🐧 ペンギン', '🐸 かえる', '🐢 かめ', '🐬 いるか', '🦊 きつね', '🐹 ハムスター'];
+const LOG_HEAD = ['日時', '回ID', '進め方', '名前', '端末', '地図', '何問目', 'ジャンル', 'レベル', '答え方', '問題の種類', '問題文', '答え', '正解', '正誤',
+  'まちがいの型', '秒数', 'ヒント', '地図のたね'];
+const SUM_HEAD = ['日時', '回ID', '進め方', '名前', '地図の数', '問題数', '正解数', '正答率', '最初のレベル', '最後のレベル', 'レベルの変化', 'ジャンル', '多かったまちがい'];
+const STU_HEAD = ['名前', '答え方', 'ジャンル', '開始レベル', '最低レベル', '最高レベル', '自動上下'];
+const STYLE_IDS = ['auto', 'c2', 'c4', 'num'];
+const MODE_LABEL = { all: 'みんなで', solo: 'ひとりずつ' };
+const LIVE = ['open', 'closed', 'reveal'];
+const ACTIVE = ['lobby', 'open', 'closed', 'reveal', 'play'];
+const GENRE_IDS = ['park', 'bus', 'route', 'board', 'train'];
+const PUB_VER = 3;
+
+const DEF_STATE = { round: 0, phase: 'wait', sid: '', mode: 'all', mapNo: 0, qi: 0, genre: '', level: 4, seed: '', genreMode: 'mix', genrePick: 'park',
+  openedAt: 0, startedAt: 0, timeMin: 5, committed: -1, sumDone: true, hintOn: false, genres: [] };
+const DEF_SET = { mode: 'all', genreMode: 'mix', genre: 'park', level: 4, timeMin: 5, nameMode: 'roster', rosterGroup: '', codeOn: false, code: '',
+  kana: 'ruby', sound: true, qrUrl: '', auto: true, upN: 3, downN: 2, guideEvery: false, style: 'auto' };
+
+let MG_ = null;
+function mg_() { return MG_ || (MG_ = MAPGEN_()); }
+
+/* ---------- 画面 ---------- */
+
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  const want = p.page || p.p || '';   // ?page=teacher でも ?p=teacher でも先生画面
+  const t = HtmlService.createTemplateFromFile('index');
+  // 先生用URL（?page=teacher）を知っている人が開ける。アカウントでは確かめない（学校のアカウントでは、作った本人でも確かめられないことがあるため）
+  t.page = want === 'teacher' ? 'teacher' : 'student';
+  t.code = String(p.code || '').replace(/\D/g, '').slice(0, 4);
+  try { ensureLv6_(); } catch (err) { /* うまくいかなくても 画面は出す */ }
+  t.mapgen = '(' + MAPGEN_.toString() + ')()';   // 地図と問題を作る部分（生徒の画面の ひとりずつ でも使う）
+  return t.evaluate()
+    .setTitle('みんなで地図')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+/* ---------- はじめに一度だけ実行 ---------- */
+
+/** エディタで setup を選んで「実行」する（何回実行してもだいじょうぶ）。タブと名簿の例を作り、許可をとる */
+function setup() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureLv6_();
+  makeRosterSheet_();
+  ensureSheet_(ss, SH.stu, STU_HEAD);
+  ensureSheet_(ss, SH.log, LOG_HEAD);
+  ensureSheet_(ss, SH.sum, SUM_HEAD);
+  syncStudentSet_();
+  Logger.log('じゅんびが できました。');
+  return true;
+}
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('みんなで地図')
+    .addItem('タブを整える（setup）', 'menuSetup')
+    .addToUi();
+}
+
+function menuSetup() {
+  setup();
+  SpreadsheetApp.getActive().toast('できました', 'みんなで地図', 5);
+}
+
+/* ---------- 共通 ---------- */
+
+/**
+ * 第6版で、いちばんやさしいレベルを2つ足して、前のレベル1〜4を3〜6にずらした。
+ * 前の版のスプレッドシート・設定のレベルの数字を、1回だけ +2 する（「生徒設定」タブ・受付の前の設定）
+ */
+function ensureLv6_() {
+  const P = PropertiesService.getScriptProperties();
+  if (P.getProperty('lvVer') === '6') return;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    if (P.getProperty('lvVer') === '6') return;
+    const up = v => { const n = parseInt(v, 10); return isNaN(n) || n <= 0 ? v : Math.min(MAX_LV, n + 2); };
+    ['settings', 'state'].forEach(k => {
+      const raw = P.getProperty(k); if (!raw) return;
+      const o = JSON.parse(raw); if (o && o.level) { o.level = up(o.level); P.setProperty(k, JSON.stringify(o)); }
+    });
+    const t = readTable_(SH.stu);
+    if (t.sh && t.rows.length) {
+      let ch = false;
+      t.rows.forEach(r => ['開始レベル', '最低レベル', '最高レベル'].forEach(k => { const i = t.idx[k]; if (i === undefined) return; const v = num_(r[i]); if (v) { r[i] = Math.min(MAX_LV, v + 2); ch = true; } }));
+      if (ch) t.sh.getRange(2, 1, t.rows.length, t.head.length).setValues(t.rows);
+    }
+    P.setProperty('lvVer', '6');
+    try { CacheService.getScriptCache().removeAll(['sset', 'pub']); } catch (e) { /* なくてもよい */ }
+  } finally { lock.releaseLock(); }
+}
+
+/**
+ * 先生用の処理の入り口（アカウントの確かめはしない）。
+ * 先生用の情報（正解・ほかの生徒の答え）は、先生画面から呼ぶ関数だけが返す。
+ * 生徒の画面から呼ぶ関数（studentHello・getState・getMap・pickNick・joinSession・submitAnswer・getSoloCfg・studentLog）は、
+ * 生徒に見せてよいものだけを返す（みんなで の正解は、答え合わせのあとだけ）。
+ */
+function checkTeacher_() { /* 先生用URLを知っている人が使える */ }
+
+function myEmail_() { try { return Session.getActiveUser().getEmail() || ''; } catch (e) { return ''; } }
+
+/** 生徒を見分ける番号（端末ごとに画面が作る）。ないときだけアカウントで見分ける */
+function who_(cid) {
+  const s = String(cid || '');
+  if (/^[A-Za-z0-9_-]{8,48}$/.test(s)) return 'id:' + s;
+  return myEmail_() || 'anon';
+}
+
+function prop_(key, def) {
+  const v = PropertiesService.getScriptProperties().getProperty(key);
+  const base = def ? JSON.parse(JSON.stringify(def)) : null;
+  if (!v) return base;
+  const o = JSON.parse(v);
+  return (base && o && typeof o === 'object' && !Array.isArray(o)) ? Object.assign(base, o) : o;
+}
+
+function setProp_(key, val) {
+  PropertiesService.getScriptProperties().setProperty(key, JSON.stringify(val));
+}
+
+function cget_(k) {
+  const c = CacheService.getScriptCache().get(k);
+  return c ? JSON.parse(c) : null;
+}
+
+function cput_(k, v, ttl) {
+  CacheService.getScriptCache().put(k, JSON.stringify(v), ttl || TTL);
+}
+
+function withLock_(fn) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+/** 日本語の名前をキャッシュのキーにする（encodeURIComponent。長すぎるときは短くする） */
+function ckey_(prefix, name) {
+  let k = prefix + encodeURIComponent(String(name));
+  if (k.length > 200) {
+    let h = 5381;
+    for (let i = 0; i < k.length; i++) h = ((h * 33) ^ k.charCodeAt(i)) >>> 0;
+    k = prefix + 'h' + h.toString(36) + '_' + k.length;
+  }
+  return k;
+}
+
+function str_(v) { return v === null || v === undefined ? '' : String(v).trim(); }
+function zen2han_(s) { return String(s).replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)); }
+function num_(v) { const n = parseInt(zen2han_(str_(v)), 10); return isNaN(n) ? '' : n; }
+/** スプレッドシートの式として読まれないように */
+function cellSafe_(v) {
+  const s = String(v === null || v === undefined ? '' : v).slice(0, 200);
+  return /^[=+\-@]/.test(s) ? "'" + s : s;
+}
+function plain_(s) { return String(s || '').replace(/\{([^|}]+)\|([^}]+)\}/g, '$1'); }
+function genreName_(id) { const g = mg_().GENRES.find(x => x.id === id); return g ? g.tname : ''; }
+const MAX_LV = 6;
+function clampLv_(v) { const n = parseInt(v, 10); return isNaN(n) ? 4 : Math.max(1, Math.min(MAX_LV, n)); }
+
+/* ---------- 参加コード（4けた） ---------- */
+
+const CID_RE = /^[A-Za-z0-9_-]{8,48}$/;
+const CODE_FAIL_MAX = 30;
+
+function newCodeStr_(old) {
+  let c;
+  do { c = String(Math.floor(Math.random() * 10000)).padStart(4, '0'); } while (c === old);
+  return c;
+}
+
+function joinCode_() {
+  const set = prop_('settings', DEF_SET);
+  if (/^\d{4}$/.test(set.code || '')) return set.code;
+  return withLock_(() => {
+    const s = prop_('settings', DEF_SET);
+    if (!/^\d{4}$/.test(s.code || '')) { s.code = newCodeStr_(''); setProp_('settings', s); }
+    return s.code;
+  });
+}
+
+function okCids_() {
+  let a = cget_('okcids');
+  if (!a) {
+    a = prop_('okcids', null);
+    if (!Array.isArray(a)) a = [];
+    cput_('okcids', a);
+  }
+  return a;
+}
+
+function passed_(cid) { return CID_RE.test(String(cid || '')) && okCids_().indexOf(String(cid)) >= 0; }
+function guard_(cid, pub) { return !pub.codeOn || passed_(cid); }
+
+/** 'ok' / 'bad' / 'wait'（まちがいが多いので少し待つ） */
+function tryJoin_(cid, code) {
+  cid = String(cid || ''); code = String(code || '');
+  if (!CID_RE.test(cid)) return 'bad';
+  if (passed_(cid)) return 'ok';
+  if (!/^\d{4}$/.test(code)) return 'bad';
+  const cache = CacheService.getScriptCache();
+  const fails = Number(cache.get('codefail') || 0);
+  if (fails >= CODE_FAIL_MAX) return 'wait';
+  if (code !== joinCode_()) { cache.put('codefail', String(fails + 1), 60); return 'bad'; }
+  withLock_(() => {
+    const a = okCids_().filter(x => x !== cid);
+    a.push(cid);
+    while (a.length > 800) a.shift();
+    setProp_('okcids', a);
+    cput_('okcids', a);
+  });
+  return 'ok';
+}
+
+/* ---------- いまの地図（みんなで） ---------- */
+
+function getState_() { return prop_('state', DEF_STATE); }
+
+/** いまの地図（同じたねなら、何回作っても同じ） */
+function curMap_(st, kana) {
+  if (!st.seed || !st.genre) return null;
+  return mg_().build(st.genre, st.level, st.seed, { kana: kana });
+}
+function curQ_(st) {
+  const m = curMap_(st, 'ruby');
+  return m ? m.qs[st.qi] || null : null;
+}
+function mapKey_(st, kana) { return st.sid + '#' + st.mapNo + '#' + (kana === 'hira' ? 'h' : 'r'); }
+
+/** いまの問題を、答え方（2択・4択・数を入れる）にあわせた形で（正解つき。生徒にはそのまま返さない） */
+function presQ_(st, style, kana) {
+  style = STYLE_IDS.indexOf(style) >= 0 ? style : 'auto';
+  const key = 'pv_' + st.seed + '_' + st.qi + '_' + style + '_' + (kana === 'hira' ? 'h' : 'r');
+  const c = cget_(key);
+  if (c) return c;
+  const m = curMap_(st, kana);
+  const q = m ? m.qs[st.qi] : null;
+  if (!q) return null;
+  const p = mg_().present(q, style, st.level, st.seed + '#' + st.qi);
+  try { cput_(key, p, 3600); } catch (e) { /* きおくできなくても つづける */ }
+  return p;
+}
+
+/** 生徒ごとの答え方（生徒設定になければ、全体の設定） */
+function styleFor_(nick, set) {
+  const s = nick ? (sset_()[nick] || sset_()[plain_(nick)] || {}) : {};
+  return s.style || set.style || 'auto';
+}
+function sset_() {
+  let m = cget_('sset');
+  if (!m) { m = readStudentSet_(); cput_('sset', m, 120); }
+  return m;
+}
+
+/** 生徒にも見せてよい情報だけをまとめる（正解は答え合わせまで入れない） */
+function buildPublic_() {
+  const st = getState_();
+  const set = prop_('settings', DEF_SET);
+  const on = !!st.sid && st.phase !== 'wait';
+  const kana = set.kana === 'hira' ? 'hira' : 'ruby';
+  const pub = {
+    v: PUB_VER, sid: st.sid || '', mode: on ? st.mode : set.mode, round: st.round, phase: st.phase,
+    mapNo: st.mapNo, qi: st.qi, nq: 4, genre: st.genre || '', level: st.level, mapKey: '', kana: kana, sound: set.sound !== false,
+    guideEvery: set.guideEvery === true, codeOn: set.codeOn === true, nameMode: 'chara', roster: [],
+    timeMin: on ? st.timeMin : set.timeMin, startedAt: st.startedAt || 0, genreMode: on ? st.genreMode : set.genreMode, style: set.style || 'auto',
+    genrePick: on ? st.genrePick : set.genre, hintOn: !!st.hintOn, q: null, rev: null
+  };
+  if (on && st.mode === 'all' && st.seed && LIVE.indexOf(st.phase) >= 0) {
+    const q = presQ_(st, set.style, 'ruby');   // 全体の答え方の形（先生の画面に出す）。生徒には、その生徒の答え方の形を stateReply_ で返す
+    if (q) {
+      pub.mapKey = mapKey_(st, kana);
+      pub.q = mg_().pubQ(q);
+      if (st.phase === 'reveal') pub.rev = mg_().revealOf(presQ_(st, set.style, kana));
+    }
+  }
+  if (set.nameMode === 'guest') pub.nameMode = 'guest';
+  else if (set.nameMode !== 'chara') {
+    let names = prop_('rosterNames', null);
+    if (!Array.isArray(names)) names = refreshRoster_(set).names;
+    if (names.length) { pub.nameMode = 'roster'; pub.roster = names; }
+  }
+  return pub;
+}
+
+function getPublic_() {
+  let pub = cget_('pub');
+  if (!pub || pub.v !== PUB_VER) { pub = buildPublic_(); cput_('pub', pub); }
+  return pub;
+}
+
+function save_(st) {
+  setProp_('state', st);
+  const pub = buildPublic_();
+  cput_('pub', pub);
+  return pub;
+}
+
+/* ---------- 名前（名簿・キャラ・ゲスト）と、この回に入った人 ---------- */
+
+function getMembers_() {
+  let m = cget_('members');
+  if (!m) { m = prop_('members', {}); cput_('members', m); }
+  return m;
+}
+function setMembers_(m) { setProp_('members', m); cput_('members', m); }
+function choices_(pub) { return pub.nameMode === 'roster' ? pub.roster : (pub.nameMode === 'guest' ? [] : NICKS); }
+
+/** 名前を入れずに参加する形：端末ごとに「ゲスト1」「ゲスト2」…（同じ端末なら次の回も同じゲスト） */
+function guests_() {
+  let g = cget_('guests');
+  if (!g) { g = prop_('guests', {}); cput_('guests', g); }
+  return g;
+}
+function guestName_(n) { return 'ゲスト' + n; }
+function ensureGuest_(cid) {
+  const pub = getPublic_();
+  if (pub.nameMode !== 'guest' || !guard_(cid, pub)) return;
+  const who = who_(cid);
+  if (guests_()[who]) return;
+  withLock_(() => {
+    const g = prop_('guests', {});
+    if (!g[who]) {
+      const used = Object.keys(g).map(k => g[k]);
+      g[who] = (used.length ? Math.max.apply(null, used) : 0) + 1;
+      setProp_('guests', g);
+    }
+    cput_('guests', g);
+  });
+}
+function myNick_(m, who, pub) {
+  if (pub.nameMode === 'guest') { const n = guests_()[who]; return n ? guestName_(n) : ''; }
+  const n = m[who] || '';
+  return n && choices_(pub).indexOf(n) >= 0 ? n : '';
+}
+function takenBy_(m, who) { return Object.keys(m).filter(e => e !== who).map(e => m[e]); }
+function getJoined_(sid) { return sid ? (cget_('jn_' + sid) || []) : []; }
+
+/** この回に入る（ロックの中で呼ぶ） */
+function joinWho_(sid, who, nick) {
+  const a = getJoined_(sid);
+  const i = a.findIndex(x => x.w === who);
+  if (i >= 0) {
+    if (a[i].n !== nick) { a[i].n = nick; cput_('jn_' + sid, a); }
+    return a.length;
+  }
+  a.push({ w: who, n: nick });
+  cput_('jn_' + sid, a);
+  return a.length;
+}
+
+/* ---------- 名簿 ---------- */
+
+function readRoster_() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SH.roster);
+  if (!sh || sh.getLastRow() < 1 || sh.getLastColumn() < 1) return { exists: !!sh, groups: [] };
+  const v = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getDisplayValues();
+  const groups = [];
+  for (let c = 0; c < v[0].length; c++) {
+    const name = String(v[0][c]).trim();
+    if (!name) continue;
+    const names = [];
+    for (let r = 1; r < v.length; r++) {
+      const n = String(v[r][c]).trim().replace(/\s+/g, ' ');
+      if (n && names.indexOf(n) < 0) names.push(n);
+    }
+    groups.push({ name: name, names: names });
+  }
+  return { exists: true, groups: groups };
+}
+
+function refreshRoster_(set) {
+  const r = readRoster_();
+  let g = r.groups.find(x => x.name === set.rosterGroup);
+  if (!g && r.groups.length) {
+    g = r.groups[0];
+    set.rosterGroup = g.name;
+    setProp_('settings', set);
+  }
+  const names = g ? g.names : [];
+  setProp_('rosterNames', names);
+  return { exists: r.exists, groups: r.groups, names: names };
+}
+
+function makeRosterSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (ss.getSheetByName(SH.roster)) return;
+  const sh = ss.insertSheet(SH.roster);
+  sh.getRange(1, 1, 4, 2).setValues([
+    ['1組', '2組'],
+    ['れい 花子', 'れい ゆうと'],
+    ['れい あおい', 'れい はると'],
+    ['れい けんた', '']
+  ]);
+  sh.getRange(1, 1, 1, 2).setFontWeight('bold');
+  sh.setFrozenRows(1);
+}
+
+/* ---------- タブの読み書き（見出しの名前で列を探すので、列の順番を変えても動く） ---------- */
+
+function ensureSheet_(ss, name, head) {
+  let sh = ss.getSheetByName(name);
+  if (!sh) {
+    sh = ss.insertSheet(name);
+    sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+    return sh;
+  }
+  fixHead_(sh, head);
+  return sh;
+}
+
+/** ない見出しを右に足す（前の版のスプレッドシートでも、そのまま動くように） */
+function fixHead_(sh, head) {
+  const lc = Math.max(sh.getLastColumn(), 1);
+  const have = sh.getRange(1, 1, 1, lc).getValues()[0].map(str_);
+  const add = head.filter(h => have.indexOf(h) < 0);
+  if (add.length) {
+    const empty = have.every(h => !h);
+    sh.getRange(1, empty ? 1 : lc + 1, 1, add.length).setValues([add]).setFontWeight('bold');
+  }
+}
+
+function headOf_(sh) {
+  const lc = Math.max(sh.getLastColumn(), 1);
+  const head = sh.getRange(1, 1, 1, lc).getValues()[0].map(str_);
+  const idx = {};
+  head.forEach((h, i) => { if (h && idx[h] === undefined) idx[h] = i; });
+  return { sh: sh, head: head, idx: idx };
+}
+
+function readTable_(name) {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(name);
+  if (!sh) return { sh: null, head: [], idx: {}, rows: [] };
+  const t = headOf_(sh);
+  t.rows = sh.getLastRow() < 2 ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, t.head.length).getValues();
+  return t;
+}
+
+function cell_(t, r, name) { const i = t.idx[name]; return i === undefined ? '' : r[i]; }
+function setCell_(t, r, name, v) { const i = t.idx[name]; if (i !== undefined) r[i] = v; }
+function rowFrom_(t, obj) {
+  const r = new Array(t.head.length).fill('');
+  Object.keys(obj).forEach(k => setCell_(t, r, k, obj[k]));
+  return r;
+}
+
+function appendRows_(sh, objs) {
+  if (!objs.length) return;
+  const t = headOf_(sh);
+  const rows = objs.map(o => rowFrom_(t, o));
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, t.head.length).setValues(rows);
+}
+
+function logSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(SH.log);
+  if (!sh) return ensureSheet_(ss, SH.log, LOG_HEAD);
+  if (!cget_('lgok')) { fixHead_(sh, LOG_HEAD); cput_('lgok', 1, 600); }
+  return sh;
+}
+
+function sumSheet_() { return ensureSheet_(SpreadsheetApp.getActiveSpreadsheet(), SH.sum, SUM_HEAD); }
+
+function topKeys_(m, n) { return Object.keys(m || {}).sort((a, b) => m[b] - m[a]).slice(0, n); }
+
+/* ---------- 記録（みんなで） ---------- */
+
+function getAnswers_(round) { return round > 0 ? (cget_('ans_' + round) || []) : []; }
+
+/** みんなで：1問ぶんの答えを、答え合わせのときにまとめて記録に書く */
+function commitRound_(st) {
+  if (!st.sid || st.committed === st.round) return;
+  const M = mg_();
+  const set = prop_('settings', DEF_SET);
+  if (!curQ_(st)) return;
+  const list = getAnswers_(st.round);
+  const who = getJoined_(st.sid).slice();
+  list.forEach(a => { if (!who.some(j => j.w === a.e)) who.push({ w: a.e, n: a.n }); });
+  const tl = cget_('tl_' + st.sid) || {};
+  const ty = cget_('ty_' + st.sid) || {};
+  const rows = [];
+  who.forEach(j => {
+    const a = list.find(x => x.e === j.w);
+    const q = presQ_(st, a ? a.s : styleFor_(j.n, set), 'ruby');
+    const right = M.correctAns(q);
+    const ok = !!a && M.judge(q, a.a);
+    const why = ok ? '' : (a ? M.whyOf(q, a.a) : '答えなし');
+    rows.push({
+      '日時': new Date(), '回ID': st.sid, '進め方': MODE_LABEL.all, '名前': plain_(j.n), '端末': j.w, '地図': st.mapNo, '何問目': st.qi + 1,
+      'ジャンル': genreName_(st.genre), 'レベル': st.level, '答え方': M.ANS_STYLE[q.style] || '', '問題の種類': M.KIND[q.kind] || q.kind, '問題文': cellSafe_(plain_(q.text).slice(0, 80)),
+      '答え': cellSafe_(a ? M.ansLabel(q, a.a) : ''), '正解': cellSafe_(M.ansLabel(q, right)), '正誤': ok ? '○' : '×', 'まちがいの型': why,
+      '秒数': a && a.t ? Math.round(a.t / 100) / 10 : '', 'ヒント': a && a.h ? '使った' : '', '地図のたね': st.seed
+    });
+    const t = tl[j.w] = tl[j.w] || { n: j.n, marks: [], types: {} };
+    t.n = j.n;
+    t.marks.push(a ? (ok ? 'o' : 'x') : '-');
+    if (why) { t.types[why] = (t.types[why] || 0) + 1; ty[why] = (ty[why] || 0) + 1; }
+  });
+  withLock_(() => appendRows_(logSheet_(), rows));
+  cput_('tl_' + st.sid, tl);
+  cput_('ty_' + st.sid, ty);
+  st.committed = st.round;
+}
+
+/** 回のまとめを1回だけ書く */
+function finishSession_(st) {
+  if (!st.sid || st.sumDone) return st;
+  writeSummary_(st);
+  st.sumDone = true;
+  return st;
+}
+
+function writeSummary_(st) {
+  const joined = getJoined_(st.sid);
+  const rows = [];
+  const base = { '日時': new Date(), '回ID': st.sid, '進め方': MODE_LABEL[st.mode] };
+  if (st.mode === 'solo') {
+    const sts = soloStatuses_(st.sid, joined);
+    joined.forEach((j, i) => {
+      const s = sts[i];
+      if (!s) return;
+      rows.push(Object.assign({}, base, {
+        '名前': plain_(j.n), '地図の数': s.maps || 0, '問題数': s.n || 0, '正解数': s.ok || 0, '正答率': s.n ? Math.round(s.ok / s.n * 100) + '%' : '',
+        '最初のレベル': s.lv0 || '', '最後のレベル': s.lv || '', 'レベルの変化': (s.hist || []).join('→'), 'ジャンル': (s.genres || []).join('、'),
+        '多かったまちがい': topKeys_(s.types, 2).join('、')
+      }));
+    });
+  } else {
+    const tl = cget_('tl_' + st.sid) || {};
+    joined.forEach(j => {
+      const t = tl[j.w] || { marks: [], types: {} };
+      const n = t.marks.length, ok = t.marks.filter(m => m === 'o').length;
+      rows.push(Object.assign({}, base, {
+        '名前': plain_(j.n), '地図の数': st.mapNo, '問題数': n, '正解数': ok, '正答率': n ? Math.round(ok / n * 100) + '%' : '',
+        '最初のレベル': st.lv0 || st.level, '最後のレベル': st.level, 'レベルの変化': (st.lvHist || []).length > 1 ? st.lvHist.join('→') : '',
+        'ジャンル': (st.genres || []).map(genreName_).join('、'),
+        '多かったまちがい': topKeys_(t.types, 2).join('、')
+      }));
+    });
+  }
+  if (rows.length) withLock_(() => appendRows_(sumSheet_(), rows));
+}
+
+/* ---------- 生徒設定（レベル。スプレッドシートと先生画面の両方で変えられる） ---------- */
+
+function autoCode_(v) {
+  const s = str_(v);
+  if (!s) return '';
+  if (/^(あり|オン|on|○|はい)/i.test(s)) return 'on';
+  if (/^(なし|オフ|off|×|いいえ)/i.test(s)) return 'off';
+  return '';
+}
+
+/** 「答え方」の列：2択→c2、4択→c4、数を入れる→num、レベルにあわせる→auto、空→''（全体の設定） */
+function styleCode_(v) {
+  const s = str_(v).replace(/[２２]/g, '2').replace(/[４]/g, '4');
+  if (!s) return '';
+  if (/2/.test(s)) return 'c2';
+  if (/4/.test(s)) return 'c4';
+  if (/(数|かず|入|い)れ|入力|にゅうりょく/.test(s)) return 'num';
+  if (/レベル|れべる/.test(s)) return 'auto';
+  return '';
+}
+const STYLE_WORD = { auto: 'レベルにあわせる', c2: '2択', c4: '4択', num: '数を入れる' };
+/** 「ジャンル」の列：公園など→そのジャンル、おまかせ→mix、生徒が選ぶ→student、空→''（全体の設定） */
+const GENRE_WORD = { mix: 'おまかせ', park: '公園', bus: 'バス', route: '道じゅん', board: 'あんない板', train: '電車', student: '生徒が選ぶ' };
+function genreCode_(v) {
+  const s = str_(v).replace(/\s/g, '');
+  if (!s) return '';
+  const k = Object.keys(GENRE_WORD).find(x => GENRE_WORD[x] === s || x === s);
+  if (k) return k;
+  if (/まかせ/.test(s)) return 'mix';
+  if (/生徒|えら|選/.test(s)) return 'student';
+  if (/こうえん/.test(s)) return 'park';
+  if (/みち|道/.test(s)) return 'route';
+  if (/あんない|案内/.test(s)) return 'board';
+  if (/でんしゃ|電車/.test(s)) return 'train';
+  return '';
+}
+
+function readStudentSet_() {
+  const t = readTable_(SH.stu);
+  const map = {};
+  t.rows.forEach(r => {
+    const name = str_(cell_(t, r, '名前'));
+    if (!name) return;
+    map[name] = { style: styleCode_(cell_(t, r, '答え方')), genre: genreCode_(cell_(t, r, 'ジャンル')), lv: num_(cell_(t, r, '開始レベル')) || 0, lo: num_(cell_(t, r, '最低レベル')) || 0,
+      hi: num_(cell_(t, r, '最高レベル')) || 0, auto: autoCode_(cell_(t, r, '自動上下')) };
+  });
+  return map;
+}
+
+/** 名簿にいて、生徒設定にいない生徒の行を足す */
+function syncStudentSet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = ensureSheet_(ss, SH.stu, STU_HEAD);
+  const t = readTable_(SH.stu);
+  const have = t.rows.map(r => str_(cell_(t, r, '名前')));
+  const names = [];
+  readRoster_().groups.forEach(g => g.names.forEach(n => { if (names.indexOf(n) < 0) names.push(n); }));
+  guestNames_().forEach(n => { if (names.indexOf(n) < 0) names.push(n); });
+  const add = names.filter(n => have.indexOf(n) < 0);
+  if (add.length) appendRows_(sh, add.map(n => ({ '名前': n })));
+}
+
+function guestNames_() {
+  const g = guests_();
+  return Object.keys(g).map(k => g[k]).sort((a, b) => a - b).map(guestName_);
+}
+
+function getStudentTable(group) {
+  checkTeacher_();
+  syncStudentSet_();
+  const map = readStudentSet_();
+  const r = readRoster_();
+  const g = r.groups.find(x => x.name === group) || r.groups[0];
+  const set = prop_('settings', DEF_SET);
+  const names = set.nameMode === 'guest' ? guestNames_() : (g ? g.names : []);
+  return {
+    rows: names.map(n => { const s = map[n] || {}; return { name: n, style: s.style || '', genre: s.genre || '', lv: s.lv || 0, lo: s.lo || 0, hi: s.hi || 0, auto: s.auto || '' }; }),
+    minL: 1, maxL: MAX_LV, auto: set.auto !== false, style: set.style || 'auto'
+  };
+}
+
+function saveStudentTable(rows) {
+  checkTeacher_();
+  return withLock_(() => {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    ensureSheet_(ss, SH.stu, STU_HEAD);
+    const t = readTable_(SH.stu);
+    const idx = {};
+    t.rows.forEach((r, i) => { idx[str_(cell_(t, r, '名前'))] = i; });
+    (rows || []).forEach(x => {
+      const name = str_(x.name);
+      if (!name) return;
+      let r;
+      if (idx[name] !== undefined) r = t.rows[idx[name]];
+      else { r = rowFrom_(t, { '名前': name }); idx[name] = t.rows.length; t.rows.push(r); }
+      const lv = Math.max(0, Math.min(MAX_LV, parseInt(x.lv, 10) || 0));
+      const lo = Math.max(0, Math.min(MAX_LV, parseInt(x.lo, 10) || 0));
+      const hi = Math.max(0, Math.min(MAX_LV, parseInt(x.hi, 10) || 0));
+      setCell_(t, r, '答え方', STYLE_WORD[x.style] || '');
+      setCell_(t, r, 'ジャンル', GENRE_WORD[x.genre] || '');
+      setCell_(t, r, '開始レベル', lv || '');
+      setCell_(t, r, '最低レベル', lo || '');
+      setCell_(t, r, '最高レベル', hi || '');
+      setCell_(t, r, '自動上下', x.auto === 'on' ? 'あり' : x.auto === 'off' ? 'なし' : '');
+    });
+    if (t.rows.length) t.sh.getRange(2, 1, t.rows.length, t.head.length).setValues(t.rows);
+    CacheService.getScriptCache().remove('sset');
+    return true;
+  });
+}
+
+/* ---------- 生徒用 ---------- */
+
+function resultFor_(sid, who) {
+  const tl = cget_('tl_' + sid) || {};
+  const t = tl[who] || { marks: [] };
+  return { total: t.marks.length, ok: t.marks.filter(m => m === 'o').length, marks: t.marks };
+}
+
+function stateReply_(cid, pub) {
+  const who = who_(cid);
+  const m = getMembers_();
+  const jl = getJoined_(pub.sid);
+  const r = { state: pub, now: Date.now(), nick: myNick_(m, who, pub), taken: takenBy_(m, who), joined: jl.some(j => j.w === who), n: jl.length };
+  if (pub.mode === 'all' && LIVE.indexOf(pub.phase) >= 0 && pub.q) {
+    const had = getAnswers_(pub.round).find(a => a.e === who);
+    r.mine = had ? had.a : '';
+    // この生徒の答え方の形（正解は、答え合わせのときだけ）
+    const st = getState_();
+    const style = had ? had.s : styleFor_(r.nick, prop_('settings', DEF_SET));
+    const q = presQ_(st, style, 'ruby');
+    if (q) {
+      r.q = mg_().pubQ(q);
+      if (pub.phase === 'reveal') r.rev = mg_().revealOf(presQ_(st, style, pub.kana));
+    }
+  }
+  if (pub.phase === 'end' && pub.mode === 'all' && pub.sid) r.res = resultFor_(pub.sid, who);
+  return r;
+}
+
+function studentHello(cid, code) {
+  const pub = getPublic_();
+  if (pub.codeOn) {
+    const j = tryJoin_(cid, code);
+    if (j !== 'ok') return { needCode: true, wait: j === 'wait', bad: j === 'bad' && /^\d{4}$/.test(String(code || '')) };
+  }
+  ensureGuest_(cid);
+  return stateReply_(cid, getPublic_());
+}
+
+function getState(cid) {
+  const pub = getPublic_();
+  if (!guard_(cid, pub)) return { needCode: true };
+  ensureGuest_(cid);
+  return stateReply_(cid, pub);
+}
+
+/** みんなで：いまの地図（絵だけ。正解は入っていない） */
+function getMap(cid, key) {
+  const pub = getPublic_();
+  if (!guard_(cid, pub)) return { needCode: true };
+  if (!pub.mapKey || pub.mapKey !== key) return { key: pub.mapKey || '', svg: null };
+  const m = curMap_(getState_(), pub.kana);
+  return { key: pub.mapKey, svg: m ? m.svg : null };
+}
+
+/** 名前を選ぶ（回が始まっていれば、そのまま回に入る） */
+function pickNick(cid, nick) {
+  return withLock_(() => {
+    const pub = getPublic_();
+    if (!guard_(cid, pub)) return { ok: false, needCode: true };
+    const who = who_(cid);
+    const m = getMembers_();
+    if (choices_(pub).indexOf(nick) < 0) return { ok: false, again: true, nick: myNick_(m, who, pub), taken: takenBy_(m, who) };
+    const live = pub.round > 0 && (LIVE.indexOf(pub.phase) >= 0 || pub.phase === 'play');
+    const now = myNick_(m, who, pub);
+    if (live && now) return { ok: false, locked: true, nick: now, taken: takenBy_(m, who) };
+    if (takenBy_(m, who).indexOf(nick) >= 0) return { ok: false, nick: now, taken: takenBy_(m, who) };
+    m[who] = nick;
+    setMembers_(m);
+    let n = 0, joined = false;
+    if (pub.sid && ACTIVE.indexOf(pub.phase) >= 0) { n = joinWho_(pub.sid, who, nick); joined = true; }
+    return { ok: true, nick: nick, taken: takenBy_(m, who), joined: joined, n: n };
+  });
+}
+
+/** 回に入る（受付前に開いていた生徒や、前の回の結果画面の生徒が自動で呼ぶ） */
+function joinSession(cid) {
+  ensureGuest_(cid);
+  return withLock_(() => {
+    const pub = getPublic_();
+    if (!guard_(cid, pub)) return { ok: false, needCode: true };
+    if (!pub.sid || ACTIVE.indexOf(pub.phase) < 0) return { ok: false, notActive: true };
+    const who = who_(cid);
+    const nick = myNick_(getMembers_(), who, pub);
+    if (!nick) return { ok: false, needNick: true };
+    return { ok: true, joined: true, n: joinWho_(pub.sid, who, nick) };
+  });
+}
+
+/** みんなで：答えを送る（1回だけ。ans は "2" "15" "1:15" "0,1,0" の形） */
+function submitAnswer(cid, round, ans, hint) {
+  ensureGuest_(cid);
+  const pub0 = getPublic_();
+  const st0 = getState_();
+  const nick0 = myNick_(getMembers_(), who_(cid), pub0);
+  const style = styleFor_(nick0, prop_('settings', DEF_SET));
+  const q = (pub0.phase === 'open' && pub0.round === round) ? presQ_(st0, style, 'ruby') : null;
+  return withLock_(() => {
+    const pub = getPublic_();
+    if (!guard_(cid, pub)) return { ok: false, needCode: true };
+    const now = Date.now();
+    if (!q || pub.phase !== 'open' || pub.round !== round || pub.mode !== 'all' || mg_().parseAns(q, ans) === null) return { ok: false, state: pub, now: now };
+    const who = who_(cid);
+    const nick = myNick_(getMembers_(), who, pub);
+    if (!nick) return { ok: false, needNick: true, state: pub, now: now };
+    joinWho_(pub.sid, who, nick);
+    const list = getAnswers_(round);
+    const had = list.find(a => a.e === who);
+    if (had) return { ok: true, mine: had.a, state: pub, now: now };
+    list.push({ e: who, n: nick, a: String(ans), s: style, t: now - (st0.openedAt || now), h: hint ? 1 : 0 });
+    cput_('ans_' + round, list);
+    return { ok: true, mine: String(ans), state: pub, now: now };
+  });
+}
+
+/** ひとりずつ：生徒ごとの設定（レベルの範囲・自動上下・時間・ジャンル）をわたす。地図は生徒の画面で作る */
+function getSoloCfg(cid) {
+  const pub = getPublic_();
+  if (!guard_(cid, pub)) return { ok: false, needCode: true };
+  ensureGuest_(cid);
+  const st = getState_();
+  if (st.mode !== 'solo' || st.phase !== 'play') return { ok: false, notPlay: true };
+  const who = who_(cid);
+  const nick = myNick_(getMembers_(), who, pub);
+  if (!nick) return { ok: false, needNick: true };
+  const set = prop_('settings', DEF_SET);
+  const sset = sset_();
+  const cfg = sset[nick] || sset[plain_(nick)] || {};
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  let lo = clamp(cfg.lo || 1, 1, MAX_LV), hi = clamp(cfg.hi || MAX_LV, 1, MAX_LV);
+  if (lo > hi) hi = lo;
+  const lv0 = clamp(cfg.lv || set.level || 4, lo, hi);
+  // 生徒ごとのジャンル（空なら 全体の設定）
+  let gm = st.genreMode, gp = st.genrePick;
+  if (cfg.genre === 'mix') gm = 'mix';
+  else if (cfg.genre === 'student') gm = 'student';
+  else if (cfg.genre && GENRE_IDS.indexOf(cfg.genre) >= 0) { gm = 'one'; gp = cfg.genre; }
+  const auto = cfg.auto === 'off' ? false : (cfg.auto === 'on' ? true : set.auto !== false);
+  return { ok: true, cfg: {
+    sid: st.sid, lv0: lv0, lo: lo, hi: hi, auto: auto, upN: set.upN, downN: set.downN, timeMin: st.timeMin, style: cfg.style || set.style || 'auto',
+    genreMode: gm, genre: gp
+  } };
+}
+
+/** ひとりずつ：答えの記録をまとめて送る（seq で二重に書かない）と、いまのようす（先生画面用） */
+function studentLog(cid, sid, items, status) {
+  const pub = getPublic_();
+  if (!guard_(cid, pub)) return { ok: false, needCode: true };
+  ensureGuest_(cid);
+  const st = getState_();
+  if (!st.sid || st.sid !== sid) return { ok: false, gone: true };
+  const who = who_(cid);
+  const nick = myNick_(getMembers_(), who, pub);
+  if (!nick) return { ok: false, needNick: true };
+  const key = ckey_('lg_' + sid + '_', who);
+  const cache = CacheService.getScriptCache();
+  const last = Number(cache.get(key) || 0);
+  const fresh = (items || []).filter(it => Number(it.seq) > last).slice(0, 50);
+  if (fresh.length) {
+    withLock_(() => {
+      joinWho_(sid, who, nick);
+      const rows = fresh.map(it => ({
+        '日時': new Date(Number(it.ts) || Date.now()), '回ID': sid, '進め方': MODE_LABEL.solo, '名前': plain_(nick), '端末': who,
+        '地図': Number(it.map) || '', '何問目': Number(it.no) || '', 'ジャンル': genreName_(it.genre), 'レベル': clampLv_(it.level),
+        '答え方': mg_().ANS_STYLE[it.style] || '',
+        '問題の種類': cellSafe_(String(it.kind || '').slice(0, 60)), '問題文': cellSafe_(String(it.text || '').slice(0, 80)),
+        '答え': cellSafe_(String(it.given || '').slice(0, 60)), '正解': cellSafe_(String(it.right || '').slice(0, 60)), '正誤': it.ok ? '○' : '×',
+        'まちがいの型': it.ok ? '' : cellSafe_(String(it.why || '').slice(0, 60)), '秒数': Number(it.sec) || '', 'ヒント': it.hint ? '使った' : '',
+        '地図のたね': cellSafe_(String(it.seed || '').slice(0, 60))
+      }));
+      appendRows_(logSheet_(), rows);
+      const ty = cget_('ty_' + sid) || {};
+      fresh.forEach(it => { if (!it.ok && it.why) { const w = String(it.why).slice(0, 60); ty[w] = (ty[w] || 0) + 1; } });
+      cput_('ty_' + sid, ty);
+      cache.put(key, String(Math.max.apply(null, fresh.map(it => Number(it.seq)))), TTL);
+    });
+  }
+  if (status && typeof status === 'object') {
+    cput_(ckey_('st_' + sid + '_', who), {
+      st: status.st === 'done' ? 'done' : 'play', n: Number(status.n) || 0, ok: Number(status.ok) || 0, maps: Number(status.maps) || 0,
+      lv: clampLv_(status.lv), lv0: clampLv_(status.lv0), hist: (status.hist || []).slice(-80).map(Number), types: status.types || {},
+      genres: (status.genres || []).slice(0, 5).map(genreName_), left: Number(status.left) || 0, t: Date.now()
+    });
+  }
+  return { ok: true, play: st.phase === 'play', end: st.phase === 'end' };
+}
+
+function soloStatuses_(sid, joined) {
+  const keys = joined.map(j => ckey_('st_' + sid + '_', j.w));
+  const got = keys.length ? CacheService.getScriptCache().getAll(keys) : {};
+  return joined.map((j, i) => { try { return got[keys[i]] ? JSON.parse(got[keys[i]]) : null; } catch (e) { return null; } });
+}
+
+/* ---------- 先生用 ---------- */
+
+function qrUrl_(set) {
+  let u = set.qrUrl || '';
+  if (!u) { try { u = ScriptApp.getService().getUrl() || ''; } catch (e) { u = ''; } }
+  if (u && set.codeOn === true) u += (u.indexOf('?') >= 0 ? '&' : '?') + 'code=' + joinCode_();
+  return u;
+}
+
+function publicSettings_(set) {
+  return { mode: set.mode, genreMode: set.genreMode, genre: set.genre, level: set.level, timeMin: set.timeMin, kana: set.kana, sound: set.sound !== false,
+    auto: set.auto !== false, upN: set.upN, downN: set.downN, nameMode: set.nameMode, rosterGroup: set.rosterGroup, codeOn: set.codeOn === true,
+    guideEvery: set.guideEvery === true, qrUrl: set.qrUrl || '', style: set.style || 'auto' };
+}
+
+function teacherStatus() {
+  checkTeacher_();
+  const st = getState_();
+  const pub = getPublic_();
+  const set = prop_('settings', DEF_SET);
+  const on = !!st.sid && st.phase !== 'wait';
+  const joined = on ? getJoined_(st.sid) : [];
+  const out = {
+    state: pub, now: Date.now(), settings: publicSettings_(set), url: qrUrl_(set), codeOn: pub.codeOn, code: pub.codeOn ? joinCode_() : '',
+    joined: joined.map(j => plain_(j.n)), list: [], board: [], rows: [], types: []
+  };
+  if (on && st.mode === 'all' && LIVE.indexOf(st.phase) >= 0) {
+    out.list = getAnswers_(st.round).map(a => { const q = presQ_(st, a.s, 'ruby'); return { name: plain_(a.n), a: a.a, label: q ? mg_().ansLabel(q, a.a) : '' }; });
+  }
+  if (on && st.mode === 'solo' && (st.phase === 'play' || st.phase === 'end')) {
+    const sts = soloStatuses_(st.sid, joined);
+    out.board = joined.map((j, i) => {
+      const s = sts[i] || {};
+      return { name: plain_(j.n), st: s.st || 'ready', n: s.n || 0, ok: s.ok || 0, maps: s.maps || 0, lv: s.lv || 0, lv0: s.lv0 || 0, hist: s.hist || [],
+        genres: s.genres || [], left: s.left || 0, t: s.t || 0 };
+    });
+  }
+  if (on && st.mode === 'all' && st.phase === 'end') {
+    out.rows = joined.map(j => { const r = resultFor_(st.sid, j.w); return { name: plain_(j.n), ok: r.ok, total: r.total }; });
+  }
+  if (on) {
+    const ty = cget_('ty_' + st.sid) || {};
+    out.types = topKeys_(ty, 8).map(k => ({ type: k, n: ty[k] }));
+  }
+  return out;
+}
+
+/** 先生画面の地図 */
+function teacherMap() {
+  checkTeacher_();
+  const st = getState_();
+  const set = prop_('settings', DEF_SET);
+  const kana = set.kana === 'hira' ? 'hira' : 'ruby';
+  if (!st.seed || st.mode !== 'all') return { key: '', svg: null };
+  const m = curMap_(st, kana);
+  return { key: mapKey_(st, kana), svg: m ? m.svg : null };
+}
+
+/** 新しい地図を作る（みんなで） */
+function newMap_(st) {
+  const set = prop_('settings', DEF_SET);
+  let g = st.genreMode === 'one' ? st.genrePick : '';
+  if (GENRE_IDS.indexOf(g) < 0) {
+    const prev = st.genre;
+    const cand = GENRE_IDS.filter(x => x !== prev);
+    g = cand[Math.floor(Math.random() * cand.length)];
+  }
+  st.mapNo = (st.mapNo || 0) + 1;
+  st.genre = g;
+  st.level = clampLv_(set.level);
+  st.seed = st.sid + '-' + st.mapNo + '-' + Math.floor(Math.random() * 1e6).toString(36);
+  st.qi = 0;
+  st.genres = (st.genres || []).concat([g]).filter((v, i, a) => a.indexOf(v) === i);
+  if (!curMap_(st, 'ruby')) throw new Error('地図を作れませんでした。もう一度押してください');
+}
+
+function openQ_(st) {
+  st.round = (st.round || 0) + 1;
+  st.phase = 'open';
+  st.openedAt = Date.now();
+  st.hintOn = false;
+}
+
+/** 「この設定で受付を始める」：新しい回（回ID＝月日-時分秒）を始める */
+function teacherStart() {
+  checkTeacher_();
+  return withLock_(() => {
+    const old = finishSession_(getState_());
+    if (old.sid) setProp_('state', old);
+    const set = prop_('settings', DEF_SET);
+    if (set.nameMode !== 'chara') refreshRoster_(set);
+    const mode = set.mode === 'solo' ? 'solo' : 'all';
+    let sid = Utilities.formatDate(new Date(), TZ, 'MMdd-HHmmss');
+    if (sid === old.sid) sid += 'b';
+    const gm = set.genreMode === 'one' ? 'one' : (set.genreMode === 'student' && mode === 'solo') ? 'student' : 'mix';
+    const st = Object.assign({}, DEF_STATE, {
+      round: old.round, phase: 'lobby', sid: sid, mode: mode, level: clampLv_(set.level), genreMode: gm, genrePick: set.genre,
+      timeMin: Math.max(1, Math.min(60, parseInt(set.timeMin, 10) || 5)), committed: -1, sumDone: false, startedAt: 0, genres: []
+    });
+    cput_('jn_' + sid, []);
+    return save_(st);
+  });
+}
+
+/** 「この回をはじめる」（みんなで＝1まいめの地図の1問め／ひとりずつ＝生徒が自分で進みはじめる） */
+function teacherBegin() {
+  checkTeacher_();
+  return withLock_(() => {
+    const st = getState_();
+    if (st.phase !== 'lobby') return getPublic_();
+    st.startedAt = Date.now();
+    if (st.mode === 'solo') { st.phase = 'play'; return save_(st); }
+    newMap_(st);
+    st.lv0 = st.level; st.lvHist = [st.level];
+    openQ_(st);
+    return save_(st);
+  });
+}
+
+function teacherClose() {
+  checkTeacher_();
+  const st = getState_();
+  if (st.phase === 'open') st.phase = 'closed';
+  return save_(st);
+}
+
+function teacherReveal() {
+  checkTeacher_();
+  return withLock_(() => {
+    const st = getState_();
+    if (st.mode !== 'all' || ['open', 'closed'].indexOf(st.phase) < 0) return getPublic_();
+    st.phase = 'reveal';
+    const pub = save_(st);   // 先に状態を変えて、これ以上答えが入らないようにする
+    commitRound_(st);
+    setProp_('state', st);
+    return pub;
+  });
+}
+
+/** 「つぎの問題へ」（4問めのあとは、新しい地図にする）
+ *  o.d が +1／-1 のときは、レベルを1つ上げる／下げて、つぎの問題から 新しい地図にする（みんなで） */
+function teacherNext(o) {
+  checkTeacher_();
+  return withLock_(() => {
+    const st = getState_();
+    if (st.mode !== 'all' || st.phase !== 'reveal') return getPublic_();
+    const d = o && (+o.d === 1 || +o.d === -1) ? +o.d : 0;
+    const nl = clampLv_((st.level || 4) + d);
+    if (d && nl !== st.level) {
+      // 受付の前の設定のレベルも変える（このあとの地図と、「同じ設定でもう一度」も このレベルになる）
+      const set = prop_('settings', DEF_SET);
+      set.level = nl; setProp_('settings', set);
+      newMap_(st);
+      st.lvHist = (st.lvHist || [st.lv0 || st.level]).concat([nl]);
+    } else if (st.qi < 3) st.qi++;
+    else newMap_(st);
+    openQ_(st);
+    return save_(st);
+  });
+}
+
+/** みんなで：ヒントを生徒の画面と先生の画面に出す（レベル1〜3） */
+function teacherHint() {
+  checkTeacher_();
+  const st = getState_();
+  if (st.phase === 'open' || st.phase === 'closed') st.hintOn = true;
+  return save_(st);
+}
+
+/** 「この回を終わる」（結果画面を生徒に出す） */
+function teacherEnd() {
+  checkTeacher_();
+  return withLock_(() => {
+    const st = getState_();
+    if (!st.sid || st.phase === 'wait') return getPublic_();
+    if (st.mode === 'all' && (st.phase === 'open' || st.phase === 'closed')) commitRound_(st);
+    st.phase = 'end';
+    finishSession_(st);
+    return save_(st);
+  });
+}
+
+/** 受付前にもどる（まとめを書いて、回を閉じる。記録は消さない） */
+function teacherRestart() {
+  checkTeacher_();
+  const st = finishSession_(getState_());
+  return save_(Object.assign({}, DEF_STATE, { round: st.round }));
+}
+
+function teacherSettings(o) {
+  checkTeacher_();
+  o = o || {};
+  const set = prop_('settings', DEF_SET);
+  const pick = (v, list) => list.indexOf(v) >= 0;
+  if (pick(o.mode, ['all', 'solo'])) set.mode = o.mode;
+  if (pick(o.genreMode, ['mix', 'one', 'student'])) set.genreMode = o.genreMode;
+  if (pick(o.genre, GENRE_IDS)) set.genre = o.genre;
+  if (o.level !== undefined) set.level = clampLv_(o.level);
+  if (o.timeMin !== undefined) set.timeMin = Math.max(1, Math.min(60, parseInt(o.timeMin, 10) || DEF_SET.timeMin));
+  if (pick(o.kana, ['ruby', 'hira'])) set.kana = o.kana;
+  if (pick(o.style, STYLE_IDS)) set.style = o.style;
+  if (typeof o.sound === 'boolean') set.sound = o.sound;
+  if (typeof o.codeOn === 'boolean') set.codeOn = o.codeOn;
+  if (typeof o.guideEvery === 'boolean') set.guideEvery = o.guideEvery;
+  if (typeof o.auto === 'boolean') set.auto = o.auto;
+  if (o.upN !== undefined) set.upN = Math.max(1, Math.min(20, parseInt(o.upN, 10) || DEF_SET.upN));
+  if (o.downN !== undefined) set.downN = Math.max(1, Math.min(20, parseInt(o.downN, 10) || DEF_SET.downN));
+  if (typeof o.qrUrl === 'string') set.qrUrl = o.qrUrl.trim().slice(0, 300);
+  let names = false;
+  if (pick(o.nameMode, ['roster', 'chara', 'guest']) && o.nameMode !== set.nameMode) { set.nameMode = o.nameMode; names = true; }
+  if (typeof o.rosterGroup === 'string' && o.rosterGroup !== set.rosterGroup) { set.rosterGroup = o.rosterGroup; names = true; }
+  setProp_('settings', set);
+  if (names) {
+    refreshRoster_(set);
+    withLock_(() => {
+      setMembers_({});
+      const st = getState_();
+      if (st.sid) cput_('jn_' + st.sid, []);
+    });
+  }
+  return save_(getState_());
+}
+
+function teacherRoster() {
+  checkTeacher_();
+  const set = prop_('settings', DEF_SET);
+  const r = refreshRoster_(set);
+  save_(getState_());
+  return {
+    exists: r.exists, mode: set.nameMode === 'chara' || set.nameMode === 'guest' ? set.nameMode : 'roster', current: set.rosterGroup,
+    groups: r.groups.map(g => ({ name: g.name, count: g.names.length }))
+  };
+}
+
+function teacherMakeRoster() {
+  checkTeacher_();
+  makeRosterSheet_();
+  return teacherRoster();
+}
+
+function teacherMembers() {
+  checkTeacher_();
+  const m = getMembers_(), pub = getPublic_();
+  const list = choices_(pub).filter(n => Object.keys(m).some(k => m[k] === n));
+  return { names: list, mode: pub.nameMode };
+}
+
+/** 1人だけ選びなおしてもらう */
+function teacherRelease(name) {
+  checkTeacher_();
+  withLock_(() => {
+    const m = getMembers_();
+    const gone = Object.keys(m).filter(k => m[k] === name);
+    gone.forEach(k => delete m[k]);
+    setMembers_(m);
+    const st = getState_();
+    if (st.sid && gone.length) cput_('jn_' + st.sid, getJoined_(st.sid).filter(j => gone.indexOf(j.w) < 0));
+  });
+  return teacherMembers();
+}
+
+/** 新しいコードにする（いま参加しているiPadはコードを入れなおし） */
+function teacherNewCode() {
+  checkTeacher_();
+  withLock_(() => {
+    const set = prop_('settings', DEF_SET);
+    set.code = newCodeStr_(set.code);
+    setProp_('settings', set);
+    setProp_('okcids', []);
+    cput_('okcids', []);
+  });
+  CacheService.getScriptCache().remove('codefail');
+  save_(getState_());
+  return joinCode_();
+}
+
+function teacherClearNames() {
+  checkTeacher_();
+  withLock_(() => {
+    setMembers_({});
+    const st = getState_();
+    if (st.sid) cput_('jn_' + st.sid, []);
+  });
+  return true;
+}
+
+/* ================= ここから下は、地図と問題を作る部分（生徒の画面にも同じものを入れる） ================= */
+
+function MAPGEN_() {
+  'use strict';
+  /* ===== たね（seed）つきの乱数。同じたねなら同じ地図・同じ問題になる ===== */
+  let R = Math.random;
+  function seeded(seed) {
+    const s = String(seed);
+    let h = 1779033703 ^ s.length;
+    for (let i = 0; i < s.length; i++) { h = Math.imul(h ^ s.charCodeAt(i), 3432918353); h = (h << 13) | (h >>> 19); }
+    let a = h >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const rnd = n => Math.floor(R() * n);
+  const ri = (a, b) => a + rnd(b - a + 1);
+  const pick = a => a[rnd(a.length)];
+  const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); const x = a[i]; a[i] = a[j]; a[j] = x; } return a; };
+
+  /* ===== 文字（{漢字|かな} の形で持つ） ===== */
+  let HIRA = false;
+  const RUBY_RE = /\{([^|}]+)\|([^}]+)\}/g;
+  const plain = s => String(s).replace(RUBY_RE, '$1');
+  const kanaOf = s => HIRA ? String(s).replace(RUBY_RE, '$2') : String(s);
+  const cross = (v, w) => v[0] * w[1] - v[1] * w[0];
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  function bearing(a, b) { return (Math.atan2(b.x - a.x, -(b.y - a.y)) * 180 / Math.PI + 360) % 360; }
+  function angDiff(a, b) { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; }
+  const DIR8 = [['{北|きた}', 0], ['{北東|ほくとう}', 45], ['{東|ひがし}', 90], ['{南東|なんとう}', 135], ['{南|みなみ}', 180], ['{南西|なんせい}', 225], ['{西|にし}', 270], ['{北西|ほくせい}', 315]];
+  const R_ = { L: '{左|ひだり}', R: '{右|みぎ}' };
+  const T = {
+    bs: 'バス{停|てい}', susumu: '{進|すす}む{向|む}き', gawa: '{側|がわ}', miete: '{見|み}て', houkou: '{方向|ほうこう}',
+    ichiban: '{一番|いちばん}', chikai: '{近|ちか}い', kousaten: '{交差点|こうさてん}',
+    nan: '{何|なん}', kasho: 'か{所|しょ}', ie: '{家|いえ}', eki: '{駅|えき}', yaku: '{約|やく}', chizu: '{地図|ちず}'
+  };
+  function compassOf(v) { return v[1] < 0 ? 0 : v[0] > 0 ? 2 : v[1] > 0 ? 4 : 6; }
+  /** ちがう方位を選んだときの、まちがいの型 */
+  function dirWhy(d) { return d >= 135 ? '反対の方位' : d >= 67 ? '90度ちがう方位' : 'となりの方位'; }
+
+  /* ---- SVG の文字（ふりがなつき） ---- */
+  function parseR(s) {
+    const out = []; const re = /\{([^|}]+)\|([^}]+)\}/g; let last = 0, m;
+    while ((m = re.exec(s))) { if (m.index > last) out.push({ b: s.slice(last, m.index) }); out.push({ b: m[1], r: m[2] }); last = re.lastIndex; }
+    if (last < s.length) out.push({ b: s.slice(last) });
+    return out;
+  }
+  function tw(str, size) { let w = 0; for (const c of str) w += (c.charCodeAt(0) < 128 ? 0.58 : 1); return w * size; }
+  function textW(s, size) { let W = 0; for (const g of parseR(kanaOf(s))) W += Math.max(tw(g.b, size), g.r ? tw(g.r, size * 0.5) + 1 : 0); return W; }
+  function svgT(s, x, y, o) {
+    o = o || {};
+    const size = o.size || 15, rs = size * 0.5, an = o.anchor || 'start';
+    const sg = parseR(kanaOf(s)); let W = 0;
+    sg.forEach(g => { g.w = Math.max(tw(g.b, size), g.r ? tw(g.r, rs) + 1 : 0); W += g.w; });
+    let cx = an === 'middle' ? x - W / 2 : an === 'end' ? x - W : x; let h = '';
+    const halo = o.halo === false ? '' : ' stroke="#fff" stroke-width="3.5" paint-order="stroke" stroke-linejoin="round"';
+    const fill = o.fill || '#111', fw = o.bold ? ' font-weight="700"' : '';
+    // ふりがなのない文字だけのときは、そのまま置く（文字のはばの見つもりがずれても、位置がずれないように）
+    if (sg.length === 1 && !sg[0].r) return '<text x="' + x + '" y="' + y + '" font-size="' + size + '" text-anchor="' + an + '" fill="' + fill + '"' + fw + halo + '>' + sg[0].b + '</text>';
+    for (const g of sg) {
+      const mx = (cx + g.w / 2).toFixed(1);
+      h += '<text x="' + mx + '" y="' + y + '" font-size="' + size + '" text-anchor="middle" fill="' + fill + '"' + fw + halo + '>' + g.b + '</text>';
+      if (g.r) h += '<text x="' + mx + '" y="' + (y - size * 0.98).toFixed(1) + '" font-size="' + rs + '" text-anchor="middle" fill="' + fill + '"' + halo + '>' + g.r + '</text>';
+      cx += g.w;
+    }
+    return h;
+  }
+  function arrowHead(x, y, v, s, fill) {
+    const n = Math.hypot(v[0], v[1]) || 1, ux = v[0] / n, uy = v[1] / n, px = -uy, py = ux; s = s || 8;
+    return '<polygon points="' + (x + ux * s) + ',' + (y + uy * s) + ' ' + (x - ux * s * 0.6 + px * s * 0.7) + ',' + (y - uy * s * 0.6 + py * s * 0.7) + ' ' + (x - ux * s * 0.6 - px * s * 0.7) + ',' + (y - uy * s * 0.6 - py * s * 0.7) + '" fill="' + (fill || '#111') + '"/>';
+  }
+  function northMark(x, y) { return '<g stroke="#111" stroke-width="2.5" fill="none" stroke-linejoin="round"><path d="M' + x + ' ' + (y + 44) + ' L' + x + ' ' + y + ' L' + (x - 12) + ' ' + (y + 26) + ' L' + (x + 12) + ' ' + (y + 26) + '"/></g><text x="' + x + '" y="' + (y - 6) + '" font-size="17" text-anchor="middle" font-weight="700">N</text>'; }
+  function scaleBar(x, y) {
+    let h = '<g stroke="#111" stroke-width="1.5"><line x1="' + x + '" y1="' + y + '" x2="' + (x + 200) + '" y2="' + y + '"/>';
+    for (let k = 0; k <= 5; k++) h += '<line x1="' + (x + k * 40) + '" y1="' + (y - 7) + '" x2="' + (x + k * 40) + '" y2="' + y + '"/>';
+    return h + '</g><text x="' + x + '" y="' + (y - 13) + '" font-size="15" text-anchor="middle">0</text><text x="' + (x + 200) + '" y="' + (y - 13) + '" font-size="15" text-anchor="middle">500m</text>';
+  }
+  /** レベル1：地図のふちに 東西南北を書く */
+  function edgeDirs(W, H, top, sideDy) {
+    const sy = H / 2 + 8 + (sideDy || 0);
+    const o = { size: 22, anchor: 'middle', bold: true, fill: '#1f5fa8' };
+    return svgT('{北|きた}', W / 2, (top || 0) + 33, o) + svgT('{南|みなみ}', W / 2, H - 10, o) +
+      svgT('{西|にし}', 8, sy, Object.assign({}, o, { anchor: 'start' })) + svgT('{東|ひがし}', W - 8, sy, Object.assign({}, o, { anchor: 'end' }));
+  }
+
+  /* ---- 解説用の重ね描き ---- */
+  const OV = '#e8590c';
+  const ovRing = (p, r) => '<circle cx="' + p.x + '" cy="' + p.y + '" r="' + (r || 20) + '" fill="none" stroke="' + OV + '" stroke-width="4"/>';
+  const ovLine = (a, b, dash) => '<line x1="' + a.x + '" y1="' + a.y + '" x2="' + b.x + '" y2="' + b.y + '" stroke="' + OV + '" stroke-width="3"' + (dash ? ' stroke-dasharray="6 5"' : '') + '/>';
+  /** 重ね描きの文字（ふりがなつき。ひらがなだけのときは かなだけ） */
+  const ovText = (x, y, s, size) => svgT(s, x, y, { size: size || 19, anchor: 'middle', bold: true, fill: OV });
+  const ovBadge = (x, y, s) => '<circle cx="' + x + '" cy="' + y + '" r="15" fill="' + OV + '"/><text x="' + x + '" y="' + (y + 6.5) + '" font-size="18" font-weight="700" text-anchor="middle" fill="#fff">' + s + '</text>';
+  function ovPath(pts) {
+    const h = '<polyline points="' + pts.map(p => p.x + ',' + p.y).join(' ') + '" fill="none" stroke="' + OV + '" stroke-width="7" stroke-opacity=".55" stroke-linecap="round" stroke-linejoin="round"/>';
+    const a = pts[pts.length - 2], b = pts[pts.length - 1];
+    return h + arrowHead(b.x, b.y, [b.x - a.x, b.y - a.y], 13, OV);
+  }
+  function ovCompass(p, eight) {
+    let h = ''; const L = 62;
+    DIR8.forEach((d, k) => {
+      if (!eight && k % 2) return;
+      const a = d[1] * Math.PI / 180, x = p.x + Math.sin(a) * L, y = p.y - Math.cos(a) * L;
+      h += ovLine(p, { x: x, y: y }, true) + ovText(p.x + Math.sin(a) * (L + 22), p.y - Math.cos(a) * (L + 22) + 7, d[0], 18);
+    });
+    return h;
+  }
+
+  /* ================= 町の地図（共通モデル） ================= */
+  const G_BIG = { XS: [160, 320, 480, 640], YS: [150, 300, 450] };
+  const G_SMALL = { XS: [200, 400, 600], YS: [190, 410] };
+  let XS = G_BIG.XS, YS = G_BIG.YS;
+  const MW = 800, MH = 600, MPP = 2.5;
+  const NX = () => XS.length, NY = () => YS.length;
+  function setGrid(g) { XS = g.XS; YS = g.YS; }
+  const QV = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
+  const FAC = [['{市役所|しやくしょ}', 'city'], ['{図書館|としょかん}', 'lib'], ['{病院|びょういん}', 'hosp'], ['{警察署|けいさつしょ}', 'police'],
+    ['{消防署|しょうぼうしょ}', 'fire'], ['{銀行|ぎんこう}', 'bank'], ['{博物館|はくぶつかん}', 'museum'], ['{体育館|たいいくかん}', 'gym'],
+    ['{保健所|ほけんじょ}', 'health'], ['{美術館|びじゅつかん}', 'art'], ['{公民館|こうみんかん}', 'hall'], ['スーパー', 'super'],
+    ['{交番|こうばん}', 'koban'], ['{神社|じんじゃ}', 'shrine'], ['プール', 'pool'], ['{本屋|ほんや}', 'book'], ['{薬局|やっきょく}', 'pharm'],
+    ['{中学校|ちゅうがっこう}', 'jhs'], ['{高校|こうこう}', 'hs'], ['{動物園|どうぶつえん}', 'zoo'], ['{郵便局|ゆうびんきょく}', 'post'],
+    ['{公園|こうえん}', 'park'], ['{小学校|しょうがっこう}', 'es'], ['{花屋|はなや}', 'flower'], ['パン{屋|や}', 'bakery']];
+  const MULTI = [['{郵便局|ゆうびんきょく}', 'post'], ['{公園|こうえん}', 'park'], ['{小学校|しょうがっこう}', 'es']];
+  const PREF = ['あおば', 'みどり', 'ひかり', 'さくら', 'わかば', 'いずみ', 'もみじ', 'つばめ', 'かえで', 'ひばり'];
+  const AREA = ['{山下|やました}', '{川上|かわかみ}', '{池田|いけだ}', '{森本|もりもと}', '{本町|ほんまち}', '{中町|なかまち}', '{大通|おおどお}り', '{坂下|さかした}', '{谷口|たにぐち}', '{松原|まつばら}'];
+  const STN = ['あさがお', 'ひまわり', 'すみれ', 'こすもす', 'つつじ', 'もくれん', 'なのはな', 'たんぽぽ', 'あじさい'];
+  const PEOPLE = ['ゆうき', 'はるか', 'そうた', 'みさき', 'けんと', 'あやか'];
+
+  function newTown(kind, grid) { setGrid(grid); return { kind: kind, grid: grid, fac: [], spot: new Set(), occ: new Set(), pool: shuffle(FAC), sym: false }; }
+  function spotPos(t, i, j, q) { const dx = t.sym ? 27 : 22, dy = 27; return { x: XS[i] + QV[q][0] * dx, y: YS[j] + QV[q][1] * dy }; }
+  function rowKey(i, j, q) { return (i + (QV[q][0] > 0 ? 1 : 0)) + ',' + (j + (QV[q][1] > 0 ? 1 : 0)) + ',' + (QV[q][1] > 0 ? 'T' : 'B'); }
+  function canPlace(t, i, j, q) { return !t.spot.has(i + ',' + j + ',' + q) && (t.sym || !t.occ.has(rowKey(i, j, q))); }
+  function reserve(t, i, j, q) { t.spot.add(i + ',' + j + ',' + q); if (!t.sym) t.occ.add(rowKey(i, j, q)); }
+  function place(t, i, j, q, name, cat) {
+    if (!canPlace(t, i, j, q)) return null;
+    const p = spotPos(t, i, j, q);
+    const f = { id: t.fac.length, name: name, cat: cat, i: i, j: j, q: q, x: p.x, y: p.y };
+    t.fac.push(f); reserve(t, i, j, q); return f;
+  }
+  function freeSpots(t) { const r = []; for (let i = 0; i < NX(); i++) for (let j = 0; j < NY(); j++) for (let q = 0; q < 4; q++) if (canPlace(t, i, j, q)) r.push([i, j, q]); return shuffle(r); }
+  function takeUnique(t, exclude) { for (let k = 0; k < t.pool.length; k++) { if (exclude && exclude.indexOf(t.pool[k][1]) >= 0) continue; return t.pool.splice(k, 1)[0]; } return null; }
+  function placeUniqueAt(t, cands, exclude) {
+    for (const c of shuffle(cands)) {
+      if (canPlace(t, c[0], c[1], c[2])) { const u = takeUnique(t, exclude); if (!u) return null; return place(t, c[0], c[1], c[2], u[0], u[1]); }
+    }
+    return null;
+  }
+  function fill(t, total, exclude) {
+    let guard = 0;
+    while (t.fac.length < total && guard++ < 80) {
+      const fs = freeSpots(t); if (!fs.length) break;
+      const u = takeUnique(t, exclude); if (!u) break;
+      place(t, fs[0][0], fs[0][1], fs[0][2], u[0], u[1]);
+    }
+  }
+  function facAt(t, i, j) { return t.fac.filter(f => f.i === i && f.j === j); }
+  const nodeXY = n => ({ x: XS[n[0]], y: YS[n[1]] });
+
+  /** 2択・4択の選択肢を作る（正解1つ＋まちがい）。why はまちがいの型 */
+  function mkChoice(o, correct, wrongs) {
+    const seen = [String(correct)];
+    wrongs = wrongs.filter(x => { const k = String(x.v); if (seen.indexOf(k) >= 0) return false; seen.push(k); return true; }).slice(0, 3);
+    const all = shuffle([{ v: correct, w: '', o: -1 }].concat(wrongs.map((x, i) => ({ v: x.v, w: x.w, o: i }))));
+    o.type = 'choice';
+    o.choices = all.map(x => x.v);
+    o.answer = all.findIndex(x => x.o === -1);
+    o.why = all.map(x => x.w);
+    o.pref = all.map((x, i) => i).filter(i => all[i].o >= 0).sort((a, b) => all[a].o - all[b].o);   // ひっかかりやすい順（2択にするときは先頭を使う）
+    return o;
+  }
+  /** 数を答える問題（alts：まちがいの数。ひっかかりやすい順。足りないときは近い数で足す） */
+  function numQ(o, ans, alts) {
+    const out = [], seen = [ans];
+    (alts || []).forEach(x => { const v = Math.round(x.v); if (v > 0 && seen.indexOf(v) < 0) { seen.push(v); out.push({ v: v, w: x.w }); } });
+    const near = shuffle([1, -1, 2, -2, 3, -3]);
+    for (let k = 0; out.length < 3 && k < near.length; k++) { const v = ans + near[k]; if (v > 0 && seen.indexOf(v) < 0) { seen.push(v); out.push({ v: v, w: '' }); } }
+    for (let v = ans + 4; out.length < 3; v++) { if (seen.indexOf(v) < 0) { seen.push(v); out.push({ v: v, w: '' }); } }
+    o.type = 'number'; o.answer = ans; o.alts = out;
+    const nw = {}; out.forEach(x => { if (x.w) nw[x.v] = x.w; }); o.numWhy = nw;
+    return o;
+  }
+
+  /* ---- 方位の問題（どの地図でも使う） ---- */
+  function qDir(anchors, targets, eight, overlayR, strict) {
+    const tolC = eight ? 13 : 22, tolD = eight ? 40 : 58;
+    for (const a of shuffle(anchors)) {
+      for (const k of shuffle([0, 1, 2, 3, 4, 5, 6, 7])) {
+        if (!eight && k % 2) continue;
+        const cands = targets.filter(f => f !== a && f.name !== a.name && dist(a, f) >= 95);
+        const corr = cands.filter(f => angDiff(bearing(a, f), DIR8[k][1]) <= tolC);
+        let dis = cands.filter(f => angDiff(bearing(a, f), DIR8[k][1]) >= tolD);
+        // レベル1は、はっきりちがう方位だけ（ちがいが大きい順＝2択にするときは いちばんちがうもの）
+        if (strict) dis = shuffle(dis).filter(f => angDiff(bearing(a, f), DIR8[k][1]) >= 90).sort((x, y) => angDiff(bearing(a, y), DIR8[k][1]) - angDiff(bearing(a, x), DIR8[k][1]));
+        else dis = shuffle(dis);
+        if (corr.length && dis.length >= (strict ? 1 : 3)) {
+          const c = pick(corr);
+          const wr = dis.slice(0, 3).map(f => ({ v: f.name, w: dirWhy(angDiff(bearing(a, f), DIR8[k][1])) }));
+          const q = mkChoice({
+            kind: eight ? 'dir8' : 'dir4',
+            text: a.name + 'から' + T.miete + '、' + DIR8[k][0] + 'の' + T.houkou + 'にあるのは どれかな？',
+            explain: T.chizu + 'の{上|うえ}が{北|きた}だよ。' + a.name + 'から' + DIR8[k][0] + 'の' + T.houkou + 'を{見|み}ると、' + c.name + 'があるよ。',
+            overlay: ovCompass(a, eight) + ovRing(c, overlayR || 18),
+            hint: { text: T.chizu + 'の{上|うえ}が{北|きた}だよ。まず、' + a.name + 'を さがそう。', ov: ovRing(a, overlayR || 20) }
+          }, c.name, wr);
+          return q;
+        }
+      }
+    }
+    return null;
+  }
+
+  /* ================= バス・あんない板 ================= */
+  function genBus(level, board) {
+    const small = level === 1;
+    const t = newTown(board ? 'board' : 'bus', small ? G_SMALL : G_BIG);
+    const nx = NX(), ny = NY();
+    const railTop = rnd(2) === 0; t.rail = { top: railTop, y: railTop ? 26 : 574 };
+    const shapes = small ? [[1, 1]] : level === 2 ? [[2, 1], [2, 2]] : level === 3 ? [[3, 1], [2, 2], [3, 2]] : [[2, 2], [3, 2], [3, 2]];
+    const sh = pick(shapes), w = sh[0], h = sh[1];
+    const i0 = rnd(nx - w), i1 = i0 + w, j0 = h === ny - 1 ? 0 : (railTop ? 0 : ny - 1 - h), j1 = j0 + h;
+    const nodes = [];
+    for (let i = i0; i < i1; i++) nodes.push([i, j0]);
+    for (let j = j0; j < j1; j++) nodes.push([i1, j]);
+    for (let i = i1; i > i0; i--) nodes.push([i, j1]);
+    for (let j = j1; j > j0; j--) nodes.push([i0, j]);
+    const N = nodes.length; const railJ = railTop ? 0 : ny - 1;
+    if (level >= 3 && w >= 2 && h >= 2 && rnd(2)) {
+      const cs = [];
+      for (let k = 0; k < N; k++) {
+        const P = nodes[(k + N - 1) % N], C = nodes[k], Q = nodes[(k + 1) % N];
+        if (P[0] !== Q[0] && P[1] !== Q[1]) {
+          const D = [P[0] + Q[0] - C[0], P[1] + Q[1] - C[1]];
+          if (!nodes.some(n => n[0] === D[0] && n[1] === D[1])) cs.push([k, D]);
+        }
+      }
+      if (cs.length) { const c = pick(cs); nodes[c[0]] = c[1]; }
+    }
+    if (rnd(2)) nodes.reverse();
+    const railEdges = [];
+    for (let k = 0; k < N; k++) { const a = nodes[k], b = nodes[(k + 1) % N]; if (a[1] === railJ && b[1] === railJ) railEdges.push(k); }
+    if (!railEdges.length) return null;
+    let nStops = small ? 3 : level === 2 ? 4 : level === 3 ? ri(5, 6) : ri(6, 7); nStops = Math.min(nStops, N);
+    if (nStops < 3) return null;
+    const sk = pick(railEdges);
+    const ks = shuffle([...Array(N).keys()].filter(k => k !== sk)).slice(0, nStops - 1); ks.push(sk);
+    ks.sort((a, b) => ((a - sk + N) % N) - ((b - sk + N) % N));
+    const stops = ks.map(k => {
+      const a = nodes[k], b = nodes[(k + 1) % N];
+      return { k: k, a: a, b: b, horiz: a[1] === b[1], x: (XS[a[0]] + XS[b[0]]) / 2, y: (YS[a[1]] + YS[b[1]]) / 2 };
+    });
+    for (const s of stops) {
+      let opts;
+      if (s.horiz) { const i = Math.min(s.a[0], s.b[0]), j = s.a[1]; opts = [['U', (i + 1) + ',' + j + ',B'], ['D', (i + 1) + ',' + (j + 1) + ',T']]; }
+      else { const i = s.a[0], j = Math.min(s.a[1], s.b[1]); opts = [['L', i + ',' + (j + 1) + ',M'], ['R', (i + 1) + ',' + (j + 1) + ',M']]; }
+      opts = shuffle(opts).filter(o => !t.occ.has(o[1]));
+      if (s === stops[0] && s.horiz) { const pref = opts.filter(o => o[0] === (railTop ? 'D' : 'U')); if (pref.length) opts = pref; }
+      if (!opts.length) return null;
+      s.side = opts[0][0]; t.occ.add(opts[0][1]);
+    }
+    const stn = pick(STN); t.station = { name: stn + T.eki, x: stops[0].x, y: t.rail.y }; stops[0].name = stn + '{駅前|えきまえ}';
+    const areas = shuffle(AREA);
+    for (let n = 1; n < stops.length; n++) {
+      const s = stops[n];
+      const lo = s.horiz ? (s.a[0] < s.b[0] ? s.a : s.b) : (s.a[1] < s.b[1] ? s.a : s.b), hi = lo === s.a ? s.b : s.a;
+      const adj = s.horiz ? [[lo[0], lo[1], 1], [lo[0], lo[1], 3], [hi[0], hi[1], 0], [hi[0], hi[1], 2]] : [[lo[0], lo[1], 2], [lo[0], lo[1], 3], [hi[0], hi[1], 0], [hi[0], hi[1], 1]];
+      let f = null;
+      if (board || small || R() < 0.8) f = placeUniqueAt(t, adj);
+      if (f) { s.fac = f; s.name = /\}$/.test(f.name) ? f.name.replace(/\{([^|}]+)\|([^}]+)\}$/, '{$1前|$2まえ}') : f.name + '{前|まえ}'; }
+      else s.name = areas.pop();
+    }
+    const withFac = stops.filter(s => s.fac);
+    if (board && withFac.length < (small ? 2 : 3)) return null;
+    if (small && !withFac.length) return null;
+    // 時間
+    const total = small ? pick([12, 15, 18]) : pick(nStops <= 5 ? [20, 24, 30] : [30, 36, 40]);
+    const legs = stops.map(() => 2); let rest = total - 2 * nStops;
+    while (rest > 0) { legs[rnd(nStops)]++; rest--; }
+    let c = 0; stops.forEach((s, n) => { s.cum = c; c += legs[n]; });
+    t.loop = { nodes: nodes, stops: stops, total: total };
+    if (board) {
+      t.table = shuffle(withFac).slice(0, small ? 2 : 3).sort((a, b) => a.cum - b.cum);
+      if (t.table[0].cum === t.table[t.table.length - 1].cum) return null;
+      // 説明文の問題で使う施設
+      const inLoop = new Set(nodes.map(n => n.join())); const cands = [];
+      for (const s of stops.slice(1)) {
+        for (const P of [s.a, s.b]) {
+          const ds = s.horiz ? [[0, -1], [0, 1]] : [[-1, 0], [1, 0]];
+          for (const d of ds) {
+            const Q = [P[0] + d[0], P[1] + d[1]];
+            if (Q[0] < 0 || Q[0] > nx - 1 || Q[1] < 0 || Q[1] > ny - 1 || inLoop.has(Q.join())) continue;
+            for (let q = 0; q < 4; q++) { const ax = d[0] !== 0 ? 0 : 1; if (QV[q][ax] * d[ax] < 0 && canPlace(t, Q[0], Q[1], q)) cands.push({ s: s, P: P, d: d, Q: Q, q: q }); }
+          }
+        }
+      }
+      let done = false;
+      for (const cd of shuffle(cands)) {
+        const p = spotPos(t, cd.Q[0], cd.Q[1], cd.q); const dS = dist(p, cd.s);
+        const others = stops.slice(1).filter(s => s !== cd.s).sort((a, b) => dist(p, b) - dist(p, a));
+        if (!others.length || dist(p, others[0]) < dS * 1.6) continue;
+        const u = takeUnique(t); const f = place(t, cd.Q[0], cd.Q[1], cd.q, u[0], u[1]);
+        const O = cd.P === cd.s.a ? cd.s.b : cd.s.a; const v1 = [Math.sign(cd.P[0] - O[0]), Math.sign(cd.P[1] - O[1])];
+        const r50 = x => Math.max(50, Math.round(x / 50) * 50);
+        const half = cd.s.horiz ? Math.abs(XS[cd.s.a[0]] - XS[cd.s.b[0]]) / 2 : Math.abs(YS[cd.s.a[1]] - YS[cd.s.b[1]]) / 2;
+        const along = cd.d[0] !== 0 ? Math.abs(XS[cd.Q[0]] - XS[cd.P[0]]) - 22 : Math.abs(YS[cd.Q[1]] - YS[cd.P[1]]) - 27;
+        t.cloze = {
+          f: f, s: cd.s, other: others[0], dir1: compassOf(v1), turn: compassOf(cd.d),
+          d1: r50(half * MPP), d2: r50(along * MPP), side: cross(cd.d, QV[cd.q]) > 0 ? 'R' : 'L', P: cd.P, d: cd.d
+        };
+        done = true; break;
+      }
+      if (!done) return null;
+    }
+    fill(t, small ? 6 : level === 2 ? 8 : level === 3 ? 10 : 12);
+    if (t.fac.length < (small ? 4 : 7)) return null;
+    return t;
+  }
+  function stopPathNodes(t, X, Y) { const L = t.loop, N = L.nodes.length, r = []; let k = X.k; while (true) { k = (k + 1) % N; r.push(L.nodes[k]); if (k === Y.k) break; } return r; }
+  function qNearestStop(t) {
+    const L = t.loop; const own = new Set(L.stops.filter(s => s.fac).map(s => s.fac.id));
+    for (const f of shuffle(t.fac)) {
+      if (own.has(f.id)) continue; if (t.cloze && t.cloze.f === f) continue;
+      const ss = L.stops.slice().sort((a, b) => dist(f, a) - dist(f, b));
+      if (dist(f, ss[0]) <= 0.72 * dist(f, ss[1])) {
+        const wr = [{ v: ss[1].name, w: '2番めに近いバス停' }].concat(shuffle(ss.slice(2)).slice(0, 2).map(s => ({ v: s.name, w: '遠いバス停' })));
+        return mkChoice({
+          kind: 'nearStop', text: f.name + 'に' + T.ichiban + T.chikai + T.bs + 'は どれかな？',
+          explain: f.name + 'の すぐ{近|ちか}くにあるのは、「' + ss[0].name + '」' + T.bs + 'だよ。',
+          overlay: ovRing(f, 18) + ovLine(f, ss[0]) + ovRing(ss[0], 22),
+          hint: { text: 'まず、' + f.name + 'を さがそう。そのまわりの バス{停|てい}を {見|み}てみよう。', ov: ovRing(f, 20) }
+        }, ss[0].name, wr);
+      }
+    }
+    return null;
+  }
+  /** レベル1：バス停の すぐ近くにある施設 */
+  function qNearOf(t) {
+    const st = t.loop.stops.filter(s => s.fac);
+    for (const s of shuffle(st)) {
+      const d0 = dist(s.fac, s);
+      const far = t.fac.filter(f => f !== s.fac && dist(f, s) >= Math.max(2 * d0, 130) && !t.loop.stops.some(x => x.fac === f));
+      if (!far.length) continue;
+      return mkChoice({
+        kind: 'nearOf', text: '「' + s.name + '」' + T.bs + 'の すぐ{近|ちか}くにあるのは どれかな？',
+        explain: '「' + s.name + '」' + T.bs + 'の すぐそばに、' + s.fac.name + 'があるよ。',
+        overlay: ovRing(s, 22) + ovLine(s, s.fac) + ovRing(s.fac, 18),
+        hint: { text: 'まず、「' + s.name + '」' + T.bs + 'を さがそう。', ov: ovRing(s, 24) }
+      }, s.fac.name, shuffle(far).slice(0, 3).map(f => ({ v: f.name, w: '遠いしせつ' })));
+    }
+    return null;
+  }
+  /** レベル1：つぎに止まるバス停 */
+  function qAhead1(t) {
+    const st = t.loop.stops, n = st.length;
+    if (n < 3) return null;
+    const xi = rnd(n), X = st[xi], Y = st[(xi + 1) % n], P = st[(xi - 1 + n) % n];
+    return mkChoice({
+      kind: 'ahead1', text: '「' + X.name + '」' + T.bs + 'から バスに{乗|の}るよ。つぎに{止|と}まる' + T.bs + 'は どれかな？',
+      explain: 'バスは{矢印|やじるし}の{向|む}きにだけ{進|すす}むよ。「' + X.name + '」の つぎは「' + Y.name + '」だよ。',
+      overlay: ovRing(X, 22) + ovBadge(Y.x + (Y.horiz ? 0 : -22), Y.y + (Y.horiz ? -22 : 0), 1),
+      hint: { text: '「' + X.name + '」' + T.bs + 'を さがして、{矢印|やじるし}の{向|む}きを {見|み}てみよう。', ov: ovRing(X, 24) }
+    }, Y.name, [{ v: P.name, w: '向きの逆（反対回り）' }].concat(st.filter(x => x !== X && x !== Y && x !== P).slice(0, 2).map(x => ({ v: x.name, w: '1つより先のバス停' }))));
+  }
+  function qAhead(t, level) {
+    const st = t.loop.stops, n = st.length;
+    for (let tr = 0; tr < 40; tr++) {
+      const xi = rnd(n), c = level === 2 ? ri(1, Math.min(3, n - 1)) : ri(2, n - 1); if (c * 2 === n) continue;
+      const X = st[xi];
+      let ov = ''; for (let m = 1; m <= c; m++) { const s = st[(xi + m) % n]; ov += ovBadge(s.x + (s.horiz ? 0 : -22), s.y + (s.horiz ? -22 : 0), m); }
+      return numQ({
+        kind: 'ahead', unit: 'つ', text: '「' + X.name + '」' + T.bs + 'から バスに{乗|の}るよ。「' + st[(xi + c) % n].name + '」' + T.bs + 'は いくつ{先|さき}の' + T.bs + 'かな？',
+        explain: 'バスは{矢印|やじるし}の{向|む}きにだけ{進|すす}むよ。{矢印|やじるし}にそって かぞえると、' + c + 'つ{先|さき}だよ。', overlay: ov
+      }, c, [{ v: n - c, w: '向きの逆（反対回り）' }, { v: c + 1, w: '1つずれ' }, { v: c - 1, w: '1つずれ' }, { v: c + 2, w: '2つずれ' }]);
+    }
+    return null;
+  }
+  function qLR(t) {
+    const st = t.loop.stops, n = st.length, L = t.loop, N = L.nodes.length;
+    for (let tr = 0; tr < 60; tr++) {
+      const xi = rnd(n), c = ri(1, Math.min(3, n - 1)); const X = st[xi], Y = st[(xi + c) % n];
+      const pn = stopPathNodes(t, X, Y); const halves = [];
+      const pre = L.nodes[X.k]; halves.push({ P: pn[0], d: [pre[0] - pn[0][0], pre[1] - pn[0][1]], v: [pn[0][0] - pre[0], pn[0][1] - pre[1]] });
+      for (let k = 0; k + 1 < pn.length; k++) { const u = pn[k], w = pn[k + 1], v = [w[0] - u[0], w[1] - u[1]]; halves.push({ P: u, d: v, v: v }); halves.push({ P: w, d: [-v[0], -v[1]], v: v }); }
+      const last = pn[pn.length - 1], nx = L.nodes[(Y.k + 1) % N], vv = [nx[0] - last[0], nx[1] - last[1]]; halves.push({ P: last, d: vv, v: vv });
+      const side = {};
+      for (const hf of halves) {
+        const ax = hf.d[0] !== 0 ? 0 : 1;
+        for (let q = 0; q < 4; q++) {
+          if (QV[q][ax] * hf.d[ax] > 0) { const f = t.fac.find(f => f.i === hf.P[0] && f.j === hf.P[1] && f.q === q); if (f) side[f.id] = cross(hf.v, QV[q]) > 0 ? 'R' : 'L'; }
+        }
+      }
+      const ask = pick(['L', 'R']); const corr = t.fac.filter(f => side[f.id] === ask); if (!corr.length) continue;
+      const opp = t.fac.filter(f => side[f.id] && side[f.id] !== ask);
+      const pset = new Set(pn.map(p => p.join())); const far = t.fac.filter(f => !pset.has(f.i + ',' + f.j));
+      if (!opp.length || opp.length + far.length < 3) continue;
+      const c0 = pick(corr); const dis = shuffle(opp).slice(0, 2); const d2 = shuffle(far).slice(0, 3 - dis.length);
+      const pts = [{ x: X.x, y: X.y }].concat(pn.map(nodeXY)).concat([{ x: Y.x, y: Y.y }]);
+      let ov = ovPath(pts) + ovRing(c0, 18) + ovText(c0.x, c0.y - 28, R_[ask], 21);
+      dis.forEach(f => { ov += ovText(f.x, f.y - 28, R_[ask === 'L' ? 'R' : 'L'], 21); });
+      return mkChoice({
+        kind: 'lr', text: '「' + X.name + '」' + T.bs + 'から「' + Y.name + '」' + T.bs + 'まで バスで{行|い}くよ。' + T.susumu + 'に{向|む}かって' + R_[ask] + T.gawa + 'に{見|み}えるのは どれかな？',
+        explain: 'バスが' + T.susumu + 'に、{体|からだ}を{向|む}けて{考|かんが}えるよ。' + T.chizu + 'を{回|まわ}して{見|み}ると わかりやすいよ。' + c0.name + 'は' + R_[ask] + T.gawa + 'に{見|み}えるよ。',
+        overlay: ov
+      }, c0.name, dis.map(f => ({ v: f.name, w: '左右の逆' })).concat(d2.map(f => ({ v: f.name, w: '通らない道のしせつ' }))));
+    }
+    return null;
+  }
+  function qTime(t, level) {
+    const L = t.loop, S0 = L.stops[0], tb = t.table;
+    if (level <= 2) {
+      const s = pick(tb);
+      return numQ({
+        kind: 'timeRead', unit: '分', text: '「' + S0.name + '」' + T.bs + 'から「' + s.name + '」' + T.bs + 'まで、バスで' + T.nan + '分かかるかな？',
+        explain: T.chizu + 'の{下|した}の{表|ひょう}を{見|み}てね。「' + s.name + '」' + T.bs + 'までのところに「' + s.cum + '分」と{書|か}いてあるよ。', overlay: ovRing(s, 22),
+        hint: { text: T.chizu + 'の{下|した}の{表|ひょう}を {見|み}てね。', ov: '' }
+      }, s.cum, tb.filter(x => x !== s).map(x => ({ v: x.cum, w: 'ちがう行を読んだ' })).concat([{ v: L.total, w: '1周の時間を答えた' }]));
+    }
+    if (level === 3 || rnd(2)) {
+      const s = pick(tb), a = L.total - s.cum;
+      return numQ({
+        kind: 'timeCalc', unit: '分', text: '「' + s.name + '」' + T.bs + 'から バスに{乗|の}ると、「' + S0.name + '」' + T.bs + 'まで' + T.nan + '分かかるかな？',
+        explain: 'バスは{矢印|やじるし}の{向|む}きにだけ{進|すす}むから、ぐるっと{回|まわ}って{行|い}くよ。1{周|しゅう}' + L.total + '分で、「' + S0.name + '」から「' + s.name + '」までが' + s.cum + '分。だから ' + L.total + ' − ' + s.cum + ' ＝ ' + a + '分だよ。',
+        overlay: ovRing(s, 22) + ovRing(S0, 22)
+      }, a, [{ v: s.cum, w: '1周を考えていない' }, { v: L.total, w: '1周の時間を答えた' }]);
+    }
+    const two = shuffle(tb).slice(0, 2); const X = two[0], Y = two[1];
+    const a = Y.cum > X.cum ? Y.cum - X.cum : L.total - X.cum + Y.cum;
+    const alts = [{ v: Y.cum, w: '駅前からの時間を答えた' }]; if (Y.cum < X.cum) alts.unshift({ v: X.cum - Y.cum, w: '1周を考えていない' });
+    const ex = Y.cum > X.cum ? '「' + S0.name + '」から「' + Y.name + '」までが' + Y.cum + '分、「' + X.name + '」までが' + X.cum + '分。だから ' + Y.cum + ' − ' + X.cum + ' ＝ ' + a + '分だよ。'
+      : 'バスは{矢印|やじるし}の{向|む}きにだけ{進|すす}むよ。「' + X.name + '」から「' + S0.name + '」までは ' + L.total + ' − ' + X.cum + ' ＝ ' + (L.total - X.cum) + '分。そこから「' + Y.name + '」までが' + Y.cum + '分。あわせて' + a + '分だよ。';
+    return numQ({ kind: 'timeCalc', unit: '分', text: '「' + X.name + '」' + T.bs + 'から バスに{乗|の}ると、「' + Y.name + '」' + T.bs + 'まで' + T.nan + '分かかるかな？', explain: ex, overlay: ovRing(X, 22) + ovRing(Y, 22) }, a, alts);
+  }
+  function qCloze(t, level) {
+    const c = t.cloze, S0 = t.loop.stops[0];
+    const parts = []; const tx = s => parts.push({ t: s });
+    const bl = (a, b, isBlank, w) => { if (isBlank) { const first = rnd(2) === 0; parts.push({ opts: first ? [a, b] : [b, a], ans: first ? 0 : 1, w: w }); } else parts.push({ t: a }); };
+    tx(t.station.name + 'から' + c.f.name + 'に{行|い}くには、「' + S0.name + '」' + T.bs + 'から バスに{乗|の}るよ。');
+    bl('「' + c.s.name + '」', '「' + c.other.name + '」', true, 'おりるバス停');
+    tx(T.bs + 'で バスを おりて、');
+    bl(DIR8[c.dir1][0], DIR8[(c.dir1 + 4) % 8][0], level >= 3, '歩く方位');
+    tx('に' + T.yaku + c.d1 + 'm{進|すす}み、' + T.kousaten + 'を' + DIR8[c.turn][0] + 'に{曲|ま}がるよ。さらに' + DIR8[c.turn][0] + 'に' + T.yaku);
+    bl(c.d2 + 'm', (c.d2 + 500) + 'm', level >= 4, 'きょり');
+    tx('{進|すす}むと、' + T.susumu + 'に{向|む}かって');
+    bl(R_[c.side], R_[c.side === 'L' ? 'R' : 'L'], level >= 2, '右・左');
+    tx(T.gawa + 'に' + c.f.name + 'があるよ。');
+    const P = nodeXY(c.P);
+    const q = {
+      kind: 'cloze' + level, type: 'cloze', text: '{説明|せつめい}の{文|ぶん}が{正|ただ}しくなるように、' + (level === 1 ? 'えらんでね。' : 'それぞれ えらんでね。'), parts: parts,
+      explain: 'おりる' + T.bs + 'から、{道|みち}を{指|ゆび}でなぞってみよう。{曲|ま}がったあとは、' + T.susumu + 'に{体|からだ}を{向|む}けて{右|みぎ}と{左|ひだり}を{考|かんが}えるよ。きょりは、ものさし（0〜500m）とくらべてね。',
+      overlay: ovPath([{ x: c.s.x, y: c.s.y }, P, { x: c.d[0] !== 0 ? c.f.x : P.x, y: c.d[1] !== 0 ? c.f.y : P.y }]) + ovRing(c.f, 18) + ovRing(c.s, 22)
+    };
+    if (level === 1) q.hint = { text: 'まず、' + c.f.name + 'を さがそう。{近|ちか}くの バス{停|てい}は どれかな。', ov: ovRing(c.f, 20) };
+    return q;
+  }
+
+  /* ================= 道じゅん ================= */
+  const STYLES = [{ n: 'あ', dash: '11 6' }, { n: 'い', dash: '2 5' }, { n: 'う', dash: '13 4 2 4' }];
+  function genRoute(level) {
+    const small = level === 1;
+    const t = newTown('route', small ? G_SMALL : G_BIG);
+    const nx = NX(), ny = NY();
+    let A, B, di, dj, g = 0;
+    do { A = [rnd(nx), rnd(ny)]; B = [rnd(nx), rnd(ny)]; di = Math.abs(A[0] - B[0]); dj = Math.abs(A[1] - B[1]); } while (!(di >= 1 && dj >= 1 && (di >= 2 || dj >= 2)) && g++ < 200);
+    if (!(di >= 1 && dj >= 1)) return null;
+    const sx = Math.sign(B[0] - A[0]), sy = Math.sign(B[1] - A[1]);
+    const pH = [A, [B[0], A[1]], B], pV = [A, [A[0], B[1]], B]; let pZ;
+    if (di >= 2 && (dj < 2 || rnd(2))) { const im = A[0] + sx * ri(1, di - 1); pZ = [A, [im, A[1]], [im, B[1]], B]; }
+    else { const jm = A[1] + sy; pZ = [A, [A[0], jm], [B[0], jm], B]; }
+    if (small) {
+      const st = shuffle([0, 1]);
+      t.routes = [pH, pV].map((p, k) => ({ path: p, style: st[k] }));
+      t.target = rnd(2);
+    } else {
+      const st = shuffle([0, 1, 2]);
+      t.routes = [pH, pV, pZ].map((p, k) => ({ path: p, style: st[k] }));
+      t.target = level === 2 ? rnd(2) : level === 3 ? rnd(3) : 2;
+    }
+    // 家
+    const hq = shuffle([0, 1, 2, 3]).find(q => canPlace(t, A[0], A[1], q)); if (hq === undefined) return null;
+    reserve(t, A[0], A[1], hq); const hp = spotPos(t, A[0], A[1], hq); t.home = { x: hp.x, y: hp.y, q: hq, name: T.ie };
+    // 目的地
+    const destPool = ['lib', 'museum', 'gym', 'art', 'hall', 'pool', 'zoo'];
+    const dk = t.pool.findIndex(u => destPool.indexOf(u[1]) >= 0); const du = t.pool.splice(dk, 1)[0];
+    const dq = shuffle([0, 1, 2, 3]).find(q => canPlace(t, B[0], B[1], q)); if (dq === undefined) return null;
+    t.dest = place(t, B[0], B[1], dq, du[0], du[1]);
+    // 目じるし
+    const turns = small ? [pH[1], pV[1]] : [pH[1], pV[1], pZ[1], pZ[2]];
+    for (const X of turns) { if (!facAt(t, X[0], X[1]).length) { if (!placeUniqueAt(t, [0, 1, 2, 3].map(q => [X[0], X[1], q]), ['post', 'park', 'es'])) return null; } }
+    // 数える施設
+    const prefs = shuffle(PREF); t.multi = [];
+    const multi = small ? [pick(MULTI)] : MULTI;
+    for (const m of multi) {
+      const n = ri(1, 3); let cnt = 0;
+      for (let k = 0; k < n; k++) { const fs = freeSpots(t); if (!fs.length) break; place(t, fs[0][0], fs[0][1], fs[0][2], prefs.pop() + m[0], m[1]); cnt++; }
+      if (!cnt) return null; t.multi.push({ name: m[0], cat: m[1], n: cnt });
+    }
+    fill(t, small ? 8 : level === 2 ? 11 : level === 3 ? 13 : 15, ['post', 'park', 'es']);
+    t.shelters = t.fac.filter(f => ['es', 'park', 'jhs', 'hs', 'gym'].indexOf(f.cat) >= 0 && f !== t.dest);
+    if (t.shelters.length < (small ? 2 : 3)) return null;
+    if (t.shelters.length > 5) t.shelters = shuffle(t.shelters).slice(0, 5);
+    t.person = pick(PEOPLE);
+    return t;
+  }
+  function qCount(t, level) {
+    const ov = cat => t.fac.filter(f => f.cat === cat).map(f => ovRing(f, 16)).join('');
+    if (level <= 2) {
+      const m = pick(t.multi);
+      return numQ({
+        kind: 'count1', unit: T.kasho, text: T.chizu + 'の{中|なか}に、' + m.name + 'は' + T.nan + T.kasho + 'あるかな？',
+        explain: m.name + 'に{印|しるし}をつけながら かぞえると、' + m.n + T.kasho + 'だよ。', overlay: ov(m.cat),
+        hint: { text: '「' + m.name + '」と{書|か}いてある ところを、ひとつずつ {指|ゆび}で おさえて かぞえよう。', ov: '' }
+      }, m.n, (rnd(2) ? [m.n + 1, m.n - 1] : [m.n - 1, m.n + 1]).map(v => ({ v: v, w: '数えまちがい' })).concat([{ v: m.n + 2, w: '数えまちがい' }]));
+    }
+    const mk = ns => t.multi.map((m, k) => m.name + 'が' + ns[k] + T.kasho).join('、') + 'ある。';
+    const right = t.multi.map(m => m.n); const seen = new Set([right.join()]); const wrong = []; let g = 0;
+    while (wrong.length < 2 && g++ < 100) {
+      const w = right.slice(); const k = rnd(3); w[k] += (w[k] === 1 || rnd(2)) ? 1 : -1;
+      if (rnd(3) === 0) { const k2 = (k + 1) % 3; w[k2] += (w[k2] === 1) ? 1 : -1; }
+      if (!seen.has(w.join())) { seen.add(w.join()); wrong.push(w); }
+    }
+    return mkChoice({
+      kind: 'countAll', text: T.chizu + 'から{読|よ}み{取|と}れることとして、{正|ただ}しいのは どれかな？',
+      explain: '{同|おな}じ{名前|なまえ}がつくものに{印|しるし}をつけながら かぞえるよ。' + mk(right), overlay: t.multi.map(m => ov(m.cat)).join('')
+    }, mk(right), wrong.map(w => ({ v: mk(w), w: '数えまちがい' })));
+  }
+  function qShelter(t) {
+    const ss = t.shelters.slice().sort((a, b) => dist(t.home, a) - dist(t.home, b));
+    if (dist(t.home, ss[0]) > 0.78 * dist(t.home, ss[1])) return null;
+    const wr = [{ v: ss[1].name, w: '2番めに近いひなん場所' }].concat(shuffle(ss.slice(2)).slice(0, 2).map(f => ({ v: f.name, w: '遠いひなん場所' })));
+    const q = mkChoice({
+      kind: 'shelter', text: T.ie + 'から' + T.ichiban + T.chikai + '「ひなん{場所|ばしょ}」は どれかな？',
+      explain: T.chizu + 'の{下|した}に{書|か}いてある「ひなん{場所|ばしょ}」を、' + T.chizu + 'の{中|なか}でさがすよ。' + T.ie + 'から' + T.ichiban + T.chikai + 'のは' + ss[0].name + 'だよ。',
+      overlay: '', hint: { text: 'まず、' + T.ie + 'を さがそう。' + T.chizu + 'の{下|した}の「ひなん{場所|ばしょ}」も {見|み}てね。', ov: ovRing(t.home, 22) }
+    }, ss[0].name, wr);
+    const names = q.choices;
+    q.overlay = t.shelters.filter(f => names.indexOf(f.name) >= 0).map(f => ovLine(t.home, f, f !== ss[0])).join('') + ovRing(ss[0], 18) + ovRing(t.home, 20);
+    return q;
+  }
+  function qRoute(t, level) {
+    const r = t.routes[t.target], p = r.path; let v = [Math.sign(p[1][0] - p[0][0]), Math.sign(p[1][1] - p[0][1])];
+    let s = t.person + 'さんは、' + T.ie + 'から{歩|ある}いて' + t.dest.name + 'に{向|む}かったよ。まず、' + DIR8[compassOf(v)][0] + 'の' + T.houkou + 'に{歩|ある}いたよ。';
+    for (let k = 1; k < p.length - 1; k++) {
+      const X = p[k], w = [Math.sign(p[k + 1][0] - X[0]), Math.sign(p[k + 1][1] - X[1])];
+      const lm = pick(facAt(t, X[0], X[1]).filter(f => f !== t.dest)); if (!lm) return null;
+      s += lm.name + 'が' + R_[cross(v, QV[lm.q]) > 0 ? 'R' : 'L'] + 'に{見|み}える' + T.kousaten + 'を、' + R_[cross(v, w) > 0 ? 'R' : 'L'] + 'に{曲|ま}がったよ。'; v = w;
+    }
+    s += 'そのまま まっすぐ{歩|ある}くと、' + t.dest.name + 'に{着|つ}いたよ。';
+    const order = t.routes.map(x => x.style).sort();
+    const choices = order.map(k => '<svg width="74" height="20" viewBox="0 0 74 20"><line x1="2" y1="10" x2="60" y2="10" stroke="#111" stroke-width="3" stroke-dasharray="' + STYLES[k].dash + '"' + (k === 1 ? ' stroke-linecap="round"' : '') + '/><polygon points="72,10 60,4 60,16" fill="#111"/></svg>' + STYLES[k].n + 'の{道|みち}');
+    const q = {
+      kind: level === 1 ? 'route2' : level === 2 ? 'route3' : level === 3 ? 'routeAny' : 'routeZ',
+      type: 'choice', story: s, text: t.person + 'さんが{通|とお}った{道|みち}は どれかな？',
+      choices: choices, labels: order.map(k => STYLES[k].n + 'の道'), rlabels: order.map(k => STYLES[k].n + 'の{道|みち}'), answer: order.indexOf(r.style), why: order.map(k => k === r.style ? '' : '道のえらびまちがい'),
+      explain: T.ie + 'から、{文|ぶん}のとおりに{道|みち}を{指|ゆび}でなぞってみよう。{曲|ま}がるときは、{歩|ある}いている{向|む}きに{体|からだ}を{向|む}けて{右|みぎ}と{左|ひだり}を{考|かんが}えるよ。{答|こた}えは「' + STYLES[r.style].n + 'の{道|みち}」だよ。',
+      overlay: ovPath(p.map(nodeXY))
+    };
+    if (level === 1) q.hint = { text: 'まず、' + T.ie + 'を さがそう。そこから、{文|ぶん}のとおりに {指|ゆび}で なぞってみよう。', ov: ovRing(t.home, 22) };
+    return q;
+  }
+
+  /* ================= 電車（地図記号） ================= */
+  const SYMS = [['{市役所|しやくしょ}', 'city'], ['{保健所|ほけんじょ}', 'health'], ['{消防署|しょうぼうしょ}', 'fire'], ['{警察署|けいさつしょ}', 'police'],
+    ['{交番|こうばん}', 'koban'], ['{病院|びょういん}', 'hosp'], ['{図書館|としょかん}', 'lib'], ['{博物館|はくぶつかん}', 'museum'], ['{神社|じんじゃ}', 'shrine'],
+    ['{郵便局|ゆうびんきょく}', 'post'], ['{学校|がっこう}', 'school']];
+  function symSvg(cat, x, y) {
+    const g = '<g transform="translate(' + x + ',' + y + ') scale(1.15)" stroke="#111" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round">';
+    const bg = '<circle r="13" fill="#fff" stroke="none"/>'; let d = '';
+    switch (cat) {
+      case 'city': d = '<circle r="9.5"/><circle r="5"/>'; break;
+      case 'health': d = '<circle r="9.5"/><path d="M-9.5 0H9.5M0 -9.5V9.5"/>'; break;
+      case 'police': d = '<circle r="9.5"/><path d="M-6.7 -6.7L6.7 6.7M6.7 -6.7L-6.7 6.7"/>'; break;
+      case 'koban': d = '<path d="M-8 -8L8 8M8 -8L-8 8"/>'; break;
+      case 'fire': d = '<path d="M-8 -9Q-8 -1 0 -1Q8 -1 8 -9M0 -1V10"/>'; break;
+      case 'post': d = '<circle r="10"/><path d="M-5.5 -5H5.5M-5.5 -1H5.5M0 -1V6.5"/>'; break;
+      case 'hosp': d = '<path d="M-9 -9H9V2Q9 9 0 11Q-9 9 -9 2Z"/><path d="M-5 -1H5M0 -6V4"/>'; break;
+      case 'lib': d = '<path d="M0 -6Q-5 -9 -10 -6V7Q-5 4 0 7Q5 4 10 7V-6Q5 -9 0 -6V7"/>'; break;
+      case 'museum': d = '<path d="M-10 -3L0 -10L10 -3Z"/><path d="M-7 -3V8M0 -3V8M7 -3V8M-10 9H10"/>'; break;
+      case 'shrine': d = '<path d="M-10 -8H10M-7 -3H7M-6 -8V10M6 -8V10"/>'; break;
+      case 'school': return g + bg + '</g><text x="' + x + '" y="' + (y + 8) + '" font-size="22" font-weight="700" text-anchor="middle">文</text>';
+    }
+    return g + bg + d + '</g>';
+  }
+  function genTrain(level) {
+    const small = level === 1;
+    const t = newTown('train', small ? G_SMALL : G_BIG); t.sym = true;
+    const nx = NX(), ny = NY();
+    const east = rnd(2) === 0; const jrX = east ? 722 : 78;
+    const iFar = east ? rnd(nx - 2) : nx - 1 - rnd(nx - 2), iNear = east ? nx - 1 : 0; const j0 = 0, j1 = ny - 1;
+    const P = { x: jrX, y: YS[j0] }, Q = { x: jrX, y: YS[j1] };
+    const c1 = { x: XS[iFar], y: YS[j0] }, c2 = { x: XS[iFar], y: YS[j1] };
+    const names = shuffle(STN).slice(0, 5).map(n => n + T.eki);
+    const lo = Math.min(iFar, iNear), hi = Math.max(iFar, iNear);
+    const ia = ri(lo, hi - 1), ib = ri(lo, hi - 1), ja = rnd(ny - 1);
+    const s1 = { x: (XS[ia] + XS[ia + 1]) / 2, y: YS[j0] }, s2 = { x: XS[iFar], y: (YS[ja] + YS[ja + 1]) / 2 }, s3 = { x: (XS[ib] + XS[ib + 1]) / 2, y: YS[j1] };
+    const stations = [P, s1, s2, s3, Q]; stations.forEach((s, k) => { s.name = names[k]; s.k = k; });
+    P.jr = true; Q.jr = true;
+    const tt = small ? [ri(2, 9), ri(2, 9), ri(2, 9), ri(2, 9)] : [ri(2, 6), ri(2, 6), ri(2, 6), ri(2, 6)]; const jr = ri(3, 7);
+    t.train = { east: east, jrX: jrX, P: P, Q: Q, c1: c1, c2: c2, stations: stations, tt: tt, jr: jr, upIsP: rnd(2) === 0, wait: level === 4 ? ri(2, 5) : 0 };
+    const poly = [P, s1, c1, s2, c2, s3, Q];
+    const segPts = [[P, s1], [s1, c1, s2], [s2, c2, s3], [s3, Q]];
+    t.train.labels = segPts.map(pts => {
+      let len = 0; for (let k = 0; k + 1 < pts.length; k++) len += dist(pts[k], pts[k + 1]); let h = len / 2;
+      for (let k = 0; k + 1 < pts.length; k++) { const d = dist(pts[k], pts[k + 1]); if (h <= d) { const r = h / d; return { x: pts[k].x + (pts[k + 1].x - pts[k].x) * r, y: pts[k].y + (pts[k + 1].y - pts[k].y) * r }; } h -= d; }
+      return pts[0];
+    });
+    t.train.poly = poly;
+    const pool = shuffle(SYMS.filter(s => s[1] !== 'post' && s[1] !== 'school'));
+    const nU = small ? 3 : level === 2 ? 5 : level === 3 ? 6 : 7;
+    for (let k = 0; k < nU; k++) { const fs = freeSpots(t); if (!fs.length) return null; place(t, fs[0][0], fs[0][1], fs[0][2], pool[k][0], pool[k][1]); }
+    t.multi = [];
+    if (!small) {
+      for (const m of [SYMS[9], SYMS[10]]) {
+        const n = ri(1, 3);
+        for (let k = 0; k < n; k++) { const fs = freeSpots(t); if (!fs.length) return null; place(t, fs[0][0], fs[0][1], fs[0][2], m[0], m[1]); }
+        t.multi.push({ name: m[0], cat: m[1], n: n });
+      }
+    }
+    t.uniq = t.fac.filter(f => f.cat !== 'post' && f.cat !== 'school');
+    return t;
+  }
+  function symChoice(cat) { return '<svg width="44" height="44" viewBox="-20 -20 40 40">' + symSvg(cat, 0, 0) + '</svg>'; }
+  /** レベル1：記号を見つける */
+  function qSym(t) {
+    const f = pick(t.uniq);
+    const others = SYMS.filter(s => s[1] !== f.cat && s[1] !== 'post' && s[1] !== 'school');
+    const os = shuffle(others).slice(0, 3);
+    const q = mkChoice({
+      kind: 'sym', text: f.name + 'の {記号|きごう}は どれかな？',
+      explain: T.chizu + 'の{下|した}の「' + T.chizu + 'の{記号|きごう}」で たしかめよう。' + f.name + 'の{記号|きごう}は、' + T.chizu + 'の この{場所|ばしょ}にもあるよ。',
+      overlay: ovRing(f, 20),
+      hint: { text: T.chizu + 'の{下|した}の「' + T.chizu + 'の{記号|きごう}」の{表|ひょう}を {見|み}てね。', ov: '' }
+    }, f.cat, os.map(o => ({ v: o[1], w: '記号のまちがい（' + plain(o[0]) + '）' })));
+    q.rlabels = q.choices.map(c => (SYMS.find(s => s[1] === c) || ['', ''])[0] + 'の{記号|きごう}');
+    q.labels = q.rlabels.map(plain);
+    q.choices = q.choices.map(symChoice);
+    q.choiceCenter = true;
+    return q;
+  }
+  function qNearStation(t, which, strict) {
+    const st = t.train.stations;
+    for (const f of shuffle(t.uniq)) {
+      const ss = st.slice().sort((a, b) => dist(f, a) - dist(f, b));
+      const d = ss.map(s => dist(f, s));
+      if (which === 1) { if (d[0] > 0.8 * d[1]) continue; } else { if (d[0] > 0.85 * d[1] || d[1] > 0.82 * d[2]) continue; }
+      const tgt = which === 1 ? ss[0] : ss[1];
+      const wr = ss.slice(0, 4).filter(s => s !== tgt).map(s => ({ v: s.name, w: s === ss[0] ? '一番近い駅を選んだ' : s === ss[1] ? '2番めに近い駅' : '遠い駅' }));
+      const q = mkChoice({
+        kind: which === 1 ? 'nearStn' : 'nearStn2', text: f.name + 'から' + (which === 1 ? T.ichiban : '2{番|ばん}めに') + T.chikai + T.eki + 'は どれかな？',
+        explain: 'まず、{記号|きごう}の{表|ひょう}で' + f.name + 'の{記号|きごう}をたしかめてね。' + T.ichiban + T.chikai + 'のは「' + ss[0].name + '」' + (which === 1 ? '' : '、2{番|ばん}めは「' + ss[1].name + '」') + 'だよ。',
+        overlay: ovRing(f, 18) + ovLine(f, ss[0]) + (which === 1 ? '' : ovLine(f, ss[1])) + ovRing(tgt, 26)
+      }, tgt.name, wr);
+      if (strict) q.hint = { text: 'まず、{記号|きごう}の{表|ひょう}で ' + f.name + 'の{記号|きごう}を たしかめて、' + T.chizu + 'で さがそう。', ov: '' };
+      return q;
+    }
+    return null;
+  }
+  function qLegRead(t) {
+    const tr = t.train, st = tr.stations, tt = tr.tt;
+    const ks = shuffle([0, 1, 2, 3]);
+    for (const k of ks) {
+      const other = tt.filter((v, i) => i !== k && v !== tt[k]);
+      if (!other.length) continue;
+      const X = st[k], Y = st[k + 1];
+      return numQ({
+        kind: 'legRead', unit: '分', text: '「' + X.name + '」から「' + Y.name + '」まで、{路面電車|ろめんでんしゃ}で' + T.nan + '分かかるかな？',
+        explain: '「' + X.name + '」と「' + Y.name + '」のあいだの ○の{数字|すうじ}を{見|み}るよ。' + tt[k] + '分だよ。', overlay: ovRing(X, 28) + ovRing(Y, 28) + ovRing(tr.labels[k], 18),
+        hint: { text: '「' + X.name + '」と「' + Y.name + '」を さがして、そのあいだの ○を {見|み}てね。', ov: ovRing(X, 28) + ovRing(Y, 28) }
+      }, tt[k], shuffle(other).map(v => ({ v: v, w: 'ちがう区間を読んだ' })));
+    }
+    return null;
+  }
+  function qLegSum(t) {
+    const tr = t.train, st = tr.stations, tt = tr.tt;
+    const x = rnd(3), len = Math.min(4 - x, ri(2, 3)); const y = x + len;
+    if (len < 2) return null;
+    const a = tt.slice(x, y).reduce((p, c) => p + c, 0);
+    const fwd = rnd(2) === 0; const X = fwd ? st[x] : st[y], Y = fwd ? st[y] : st[x];
+    return numQ({
+      kind: 'legSum', unit: '分', text: '「' + X.name + '」から「' + Y.name + '」まで、{路面電車|ろめんでんしゃ}で' + T.nan + '分かかるかな？',
+      explain: '○の{数字|すうじ}を、{通|とお}る{順|じゅん}に{足|た}すよ。' + tt.slice(x, y).join('＋') + '＝' + a + '分だよ。', overlay: ovRing(X, 28) + ovRing(Y, 28)
+    }, a, [{ v: a - tt[y - 1], w: '1区間足りない' }, { v: tt[x], w: '1区間だけ読んだ' }, { v: a + (tt[y] || tt[x - 1] || 2), w: '1区間多い' }]);
+  }
+  function statementsTrain(t) {
+    const S = [];
+    for (const a of t.uniq) for (const b of t.uniq) {
+      if (a === b || dist(a, b) < 110) continue; const br = bearing(a, b);
+      DIR8.forEach((d, k) => {
+        if (angDiff(br, d[1]) <= 13) {
+          const mk = kk => a.name + 'から' + T.miete + DIR8[kk][0] + 'の' + T.houkou + 'に、' + b.name + 'がある。';
+          S.push({ key: a.id + '-' + b.id, tr: mk(k), fa: mk((k + pick([2, 4, 6])) % 8), ov: ovRing(a, 18) + ovRing(b, 18) + ovLine(a, b), w: '方位のまちがい' });
+        }
+      });
+    }
+    for (const m of t.multi) {
+      const mk = n => m.name + 'は' + n + T.kasho + 'ある。';
+      S.push({ key: m.cat, tr: mk(m.n), fa: mk(m.n + (m.n === 1 || rnd(2) ? 1 : -1)), ov: t.fac.filter(f => f.cat === m.cat).map(f => ovRing(f, 16)).join(''), w: '数えまちがい' });
+    }
+    return S;
+  }
+  function qStatement(S, neg, lead) {
+    const used = new Set(); const pickS = [];
+    for (const s of shuffle(S)) { const ks = s.key.split('-'); if (ks.some(k => used.has(k))) continue; ks.forEach(k => used.add(k)); pickS.push(s); if (pickS.length === 3) break; }
+    if (pickS.length < 3) return null;
+    const odd = rnd(3);
+    const ch = pickS.map((s, k) => (k === odd) !== neg ? s.tr : s.fa);
+    return {
+      kind: neg ? 'stmtNeg' : 'stmt', type: 'choice', text: lead + 'から{読|よ}み{取|と}れることとして、' + (neg ? '{正|ただ}しくないのは' : '{正|ただ}しいのは') + ' どれかな？', choices: ch, answer: odd,
+      why: pickS.map((s, k) => k === odd ? '' : (neg ? '正しい文を選んだ' : s.w)),
+      explain: 'ひとつずつ、' + T.chizu + 'でたしかめるよ。' + (neg ? '{正|ただ}しく{直|なお}すと「' : '{正|ただ}しいのは「') + pickS[odd].tr + '」だよ。', overlay: pickS[odd].ov
+    };
+  }
+  function qTrainCompare(t) {
+    const tr = t.train, st = tr.stations, tt = tr.tt;
+    for (let g = 0; g < 40; g++) {
+      const x = ri(1, 3), toQ = rnd(2) === 0; const X = st[x], G = toQ ? tr.Q : tr.P, Via = toQ ? tr.P : tr.Q;
+      const a = [], b = [];
+      if (toQ) { for (let k = x; k < 4; k++) a.push(tt[k]); for (let k = x - 1; k >= 0; k--) b.push(tt[k]); }
+      else { for (let k = x - 1; k >= 0; k--) a.push(tt[k]); for (let k = x; k < 4; k++) b.push(tt[k]); }
+      const sa = a.reduce((p, c) => p + c, 0), sb = b.reduce((p, c) => p + c, 0) + tr.wait + tr.jr; if (sa === sb) continue;
+      const UP = '{上|のぼ}り', DN = '{下|くだ}り';
+      const dirDirect = (toQ !== tr.upIsP) ? UP : DN, dirOther = dirDirect === UP ? DN : UP;
+      const best = sa < sb ? dirDirect : dirOther;
+      const exA = a.join('＋') + (a.length > 1 ? '＝' + sa : '') + '分';
+      const exB = b.join('＋') + (tr.wait ? '＋{待|ま}ち' + tr.wait : '') + '＋' + tr.jr + '＝' + sb + '分';
+      const alts = [{ v: Math.max(sa, sb), w: '遅いほうの時間を答えた' }];
+      if (tr.wait) alts.unshift({ v: sb - tr.wait, w: '待ち時間を足していない' });
+      const q = numQ({}, Math.min(sa, sb), alts);
+      return {
+        kind: tr.wait ? 'cmpWait' : 'cmp', type: 'combo', opts: [UP, DN], sel: best === UP ? 0 : 1, answer: Math.min(sa, sb), unit: '分', alts: q.alts, numWhy: q.numWhy, other: Math.max(sa, sb),
+        text: '「' + X.name + '」から{電車|でんしゃ}で「' + G.name + '」へ{行|い}くよ。' + UP + 'と' + DN + 'の どちらに{乗|の}ると、{早|はや}く{着|つ}くかな？ かかる{時間|じかん}も{答|こた}えてね。'
+          + (tr.wait ? '（「' + Via.name + '」で{乗|の}りかえるときは、{待|ま}ち{時間|じかん}が' + tr.wait + '分かかるよ。）' : ''),
+        ansText: best + 'に{乗|の}って、' + Math.min(sa, sb) + '分',
+        explain: '○の{数字|すうじ}を、{通|とお}る{順|じゅん}に{足|た}すよ。' + dirDirect + '：' + exA + '。' + dirOther + '：' + exB + '。だから' + best + 'のほうが{早|はや}くて、' + Math.min(sa, sb) + '分だよ。',
+        overlay: ovRing(X, 28) + ovRing(G, 28)
+      };
+    }
+    return null;
+  }
+
+  /* ================= 公園 ================= */
+  const ICONS = [['トイレ', 'toilet'], ['{多機能|たきのう}トイレ', 'multi'], ['{休憩所|きゅうけいじょ}', 'rest'], ['{自動販売機|じどうはんばいき}', 'vend'], ['{売店|ばいてん}', 'shop'], ['{案内所|あんないじょ}', 'info']];
+  const ICN = {}; ICONS.forEach(i => { ICN[i[1]] = i[0]; });
+  const ZONES = ['どんぐり{広場|ひろば}', '{花|はな}の{丘|おか}', 'アスレチック', 'バラ{園|えん}', 'しばふ{広場|ひろば}', '{竹|たけ}の{林|はやし}', 'バーベキュー{場|じょう}', '{展望台|てんぼうだい}', 'こども{広場|ひろば}', '{梅|うめ}の{林|はやし}', 'ハーブ{園|えん}', '{野鳥|やちょう}の{森|もり}'];
+  const PONDS = ['ひょうたん{池|いけ}', 'かめの{池|いけ}', 'ハスの{池|いけ}', '{大池|おおいけ}', 'あひるの{池|いけ}'];
+  const COMBOS = [['toilet'], ['toilet', 'multi'], ['rest', 'vend'], ['rest'], ['toilet', 'multi', 'rest'], ['rest', 'vend', 'toilet'], ['shop', 'toilet'], ['info', 'toilet', 'multi'], ['shop', 'rest'], ['vend']];
+  const COMBOS1 = [['toilet'], ['rest'], ['toilet', 'rest'], ['vend'], ['rest', 'vend'], ['toilet', 'vend']];
+  function iconSvg(k, x, y) {
+    let d = '';
+    switch (k) {
+      case 'toilet': d = '<circle cx="7" cy="5.5" r="2.3"/><rect x="5" y="9" width="4" height="9.5"/><circle cx="15.5" cy="5.5" r="2.3"/><path d="M15.5 8.5L11.8 16H14V18.5H17V16H19.2Z"/>'; break;
+      case 'multi': d = '<circle cx="9" cy="4.8" r="2.2"/><path d="M9 8V13H14.5L17 18.5" fill="none" stroke="#111" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.5 11.5A5 5 0 1 0 14 16.5" fill="none" stroke="#111" stroke-width="1.8"/>'; break;
+      case 'rest': d = '<path d="M3.5 8.5H18.5M3.5 13H18.5M6 13V18.5M16 13V18.5M6 8.5V13M16 8.5V13" fill="none" stroke="#111" stroke-width="2.2" stroke-linecap="round"/>'; break;
+      case 'vend': d = '<rect x="5.5" y="3" width="11" height="16" rx="1"/><rect x="7.5" y="5" width="7" height="6" fill="#fff"/><rect x="7.5" y="13.5" width="3.5" height="2.5" fill="#fff"/>'; break;
+      case 'shop': d = '<path d="M6 7.5H16L15 18.5H7Z"/><path d="M12.5 7.5L14.5 2.5" fill="none" stroke="#111" stroke-width="1.8" stroke-linecap="round"/>'; break;
+      case 'info': d = '<circle cx="11" cy="5.5" r="2.2"/><rect x="9.4" y="9.2" width="3.2" height="9.3"/>'; break;
+    }
+    return '<g transform="translate(' + x + ',' + y + ') scale(1.1) translate(-11,-11)"><rect width="22" height="22" fill="#fff" stroke="#111" stroke-width="1.5"/><g fill="#111">' + d + '</g></g>';
+  }
+  function genPark(level) {
+    const small = level === 1;
+    const a = small ? 2 : level === 2 ? 2 : level === 3 ? ri(2, 3) : ri(3, 4), b = small ? 2 : level === 2 ? 3 : level === 3 ? ri(3, 4) : ri(4, 5);
+    const N = a + b, cx = 400, cy = 292, th0 = rnd(8) * 45; const nodes = [];
+    for (let k = 0; k < N; k++) {
+      const th = (th0 + 360 * k / N + (k ? (R() - 0.5) * 0.3 * 360 / N : 0)) * Math.PI / 180, r = 0.94 + R() * 0.1;
+      nodes.push({ x: Math.round(cx + 212 * r * Math.sin(th)), y: Math.round(cy - 156 * r * Math.cos(th)) });
+    }
+    const sum = arr => arr.reduce((p, c) => p + c, 0);
+    let tA, tB, g = 0;
+    if (small) {
+      do { tA = [ri(1, 5), ri(1, 5)]; tB = [ri(1, 5), ri(1, 5)]; } while (sum(tA) === sum(tB) && g++ < 100);
+    } else {
+      do { tA = []; tB = []; for (let k = 0; k < a; k++) tA.push(ri(3, 12)); for (let k = 0; k < b; k++) tB.push(ri(3, 12)); }
+      while ((Math.abs(sum(tA) - sum(tB)) < 1 || Math.abs(sum(tA) - sum(tB)) > 15) && g++ < 100);
+    }
+    if (sum(tA) === sum(tB)) return null;
+    const p = { kind: 'park', nodes: nodes, a: a, b: b, tA: tA, tB: tB, cx: cx, cy: cy, level: level };
+    p.star = { x: nodes[0].x, y: nodes[0].y, name: '★' }; p.goal = nodes[a];
+    const pn = shuffle(PONDS); p.zones = [];
+    if (!small && rnd(2)) { p.zones.push({ name: pn[0], x: cx - 68, y: cy + ri(-10, 10), rx: 54, ry: 42, pond: true }); p.zones.push({ name: pn[1], x: cx + 68, y: cy + ri(-10, 10), rx: 54, ry: 42, pond: true }); }
+    else p.zones.push({ name: pn[0], x: cx, y: cy, rx: 92, ry: 52, pond: true });
+    const corners = [[650, 82, 62, 28], [650, 502, 62, 28], [150, 502, 62, 28], [150, 82, 62, 28]];
+    // レベル1は、ふちの まん中に 東西南北を 書くので、エリアは 四すみだけ
+    const slots = shuffle(small ? corners : [[400, 50, 62, 26], [400, 534, 62, 26], [728, 292, 56, 28], [72, 292, 56, 28]].concat(corners));
+    const zn = shuffle(ZONES); const nz = small ? 3 : level === 2 ? 4 : level === 3 ? 5 : 6;
+    for (let k = 0; k < nz; k++) { const s = slots[k]; p.zones.push({ name: zn[k], x: s[0], y: s[1], rx: s[2], ry: s[3] }); }
+    const av = shuffle([...Array(N).keys()].filter(k => k !== 0 && k !== a)); const nc = Math.min(av.length, small ? 2 : level === 2 ? 3 : level === 3 ? 4 : 5);
+    const cb = shuffle(small ? COMBOS1 : COMBOS); p.clusters = [];
+    for (let k = 0; k < nc; k++) {
+      const n = nodes[av[k]], d = Math.hypot(cx - n.x, cy - n.y);
+      p.clusters.push({ x: Math.round(n.x + (cx - n.x) / d * 44), y: Math.round(n.y + (cy - n.y) / d * 40), icons: cb[k] });
+    }
+    p.count = k => p.clusters.filter(c => c.icons.indexOf(k) >= 0).length;
+    if (small) { if (p.count('toilet') < 1 || p.count('rest') < 1) return null; }
+    else if (p.count('toilet') < 2 || p.count('rest') < 1) return null;
+    return p;
+  }
+  function qParkDir(p, eight, strict) {
+    const zs = p.zones;
+    const q = qDir([p.star], zs, eight, 34, strict) || qDir(zs.filter(z => !z.pond), zs, eight, 34, strict);
+    return q;
+  }
+  function qParkCount(p, level) {
+    const keys = level === 1 ? ['toilet', 'rest'] : ['toilet', 'rest', 'multi', 'vend'];
+    const ks = shuffle(keys).filter(k => p.count(k) >= 1); const k = ks.sort((x, y) => p.count(y) - p.count(x))[rnd(Math.min(2, ks.length))];
+    const n = p.count(k);
+    return numQ({
+      kind: 'pCount', unit: T.kasho, text: 'この{公園|こうえん}に、' + ICN[k] + 'は' + T.nan + T.kasho + 'あるかな？',
+      explain: T.chizu + 'の{下|した}で' + ICN[k] + 'のマークをたしかめて、{印|しるし}をつけながら かぞえるよ。' + n + T.kasho + 'だよ。',
+      overlay: p.clusters.filter(c => c.icons.indexOf(k) >= 0).map(c => ovRing(c, c.icons.length * 13 + 9)).join(''),
+      hint: { text: T.chizu + 'の{下|した}で ' + ICN[k] + 'の マークを たしかめてね。', ov: '' }
+    }, n, (rnd(2) ? [n + 1, n - 1] : [n - 1, n + 1]).map(v => ({ v: v, w: '数えまちがい' })));
+  }
+  function qParkStatement(p) {
+    const S = [];
+    ['toilet', 'rest', 'multi', 'vend', 'shop'].forEach(k => {
+      const n = p.count(k); if (n < 1) return; const mk = v => ICN[k] + 'は' + v + T.kasho + 'ある。';
+      S.push({ tr: mk(n), fa: mk(n + (n === 1 || rnd(2) ? 1 : -1)), w: '数えまちがい', ov: p.clusters.filter(c => c.icons.indexOf(k) >= 0).map(c => ovRing(c, c.icons.length * 13 + 9)).join('') });
+    });
+    let near = null;
+    for (const z of shuffle(p.zones)) {
+      for (const pair of shuffle([['rest', 'vend'], ['toilet', 'multi'], ['rest', 'toilet']])) {
+        const cs = p.clusters.filter(c => c.icons.indexOf(pair[0]) >= 0).sort((x, y) => dist(z, x) - dist(z, y));
+        if (cs.length >= 2 && dist(z, cs[0]) <= 0.75 * dist(z, cs[1])) {
+          const has = cs[0].icons.indexOf(pair[1]) >= 0;
+          const mk = y => z.name + 'に' + T.ichiban + T.chikai + ICN[pair[0]] + 'の{場所|ばしょ}には、' + ICN[pair[1]] + (y ? 'もある。' : 'はない。');
+          near = { tr: mk(has), fa: mk(!has), w: '近い場所の読みまちがい', ov: ovRing(z, 40) + ovLine(z, cs[0]) + ovRing(cs[0], cs[0].icons.length * 12 + 8) }; break;
+        }
+      }
+      if (near) break;
+    }
+    let three = shuffle(S).slice(0, near ? 2 : 3); if (near) three.push(near); if (three.length < 3) return null; three = shuffle(three);
+    const odd = rnd(3); const ch = three.map((s, k) => k === odd ? s.tr : s.fa);
+    return {
+      kind: 'pStmt', type: 'choice', text: T.chizu + 'から{読|よ}み{取|と}れることとして、{正|ただ}しいのは どれかな？', choices: ch, answer: odd, why: three.map((s, k) => k === odd ? '' : s.w),
+      explain: 'ひとつずつ、' + T.chizu + 'でたしかめるよ。{正|ただ}しいのは「' + three[odd].tr + '」だよ。', overlay: three[odd].ov
+    };
+  }
+  function qParkSum(p, level) {
+    const useA = rnd(2) === 0, ts = useA ? p.tA : p.tB, s = ts.reduce((x, y) => x + y, 0), other = (useA ? p.tB : p.tA).reduce((x, y) => x + y, 0);
+    return numQ({
+      kind: 'pSum', unit: '分', text: (useA ? 'A' : 'B') + 'コースで、★から「あ」まで{歩|ある}くと、' + T.nan + '分かかるかな？',
+      explain: (useA ? '□' : '○') + 'の{中|なか}の{数字|すうじ}を、★から「あ」まで{順|じゅん}に{足|た}すよ。' + ts.join('＋') + '＝' + s + '分だよ。', overlay: ovRing(p.star, 22) + ovRing(p.goal, 22),
+      hint: { text: (useA ? '□' : '○') + 'の{中|なか}の{数字|すうじ}を、★から「あ」まで {足|た}してね。', ov: ovRing(p.star, 22) + ovRing(p.goal, 22) }
+    }, s, [{ v: other, w: 'ちがうコースを足した' }].concat(ts.map(v => ({ v: v, w: '1つだけ読んだ' }))));
+  }
+  function qParkCompare(p, level) {
+    const sa = p.tA.reduce((x, y) => x + y, 0), sb = p.tB.reduce((x, y) => x + y, 0); const best = sa < sb ? 0 : 1;
+    const ex = 'Aコース：' + p.tA.join('＋') + '＝' + sa + '分。Bコース：' + p.tB.join('＋') + '＝' + sb + '分。';
+    if (level <= 2) {
+      const q = {
+        kind: 'pCmp', type: 'choice', center: true, two: true, text: '★から「あ」まで{歩|ある}くよ。AコースとBコースの どちらが{早|はや}く{着|つ}くかな？', choices: ['Aコース', 'Bコース'], answer: best,
+        why: [best === 0 ? '' : '遅いコースを選んだ', best === 1 ? '' : '遅いコースを選んだ'],
+        explain: '□と○の{数字|すうじ}を、それぞれ{足|た}して くらべるよ。' + ex, overlay: ovRing(p.star, 22) + ovRing(p.goal, 22)
+      };
+      if (level === 1) q.hint = { text: '□の{数字|すうじ}を{足|た}した{数|かず}と、○の{数字|すうじ}を{足|た}した{数|かず}を くらべよう。', ov: '' };
+      return q;
+    }
+    const nq = numQ({}, Math.abs(sa - sb), [{ v: Math.min(sa, sb), w: '早いほうの時間を答えた' }, { v: Math.max(sa, sb), w: '遅いほうの時間を答えた' }]);
+    return {
+      kind: 'pCmpDiff', type: 'combo', opts: ['Aコース', 'Bコース'], sel: best, answer: Math.abs(sa - sb), unit: '分', alts: nq.alts, numWhy: nq.numWhy, other: Math.abs(sa - sb),
+      text: '★から「あ」まで{歩|ある}くよ。AコースとBコースの どちらが{早|はや}く{着|つ}くかな？ {時間|じかん}のちがいも{答|こた}えてね。',
+      numLabel: 'ちがいは', ansText: (best ? 'B' : 'A') + 'コースが{早|はや}くて、ちがいは' + Math.abs(sa - sb) + '分',
+      explain: '□と○の{数字|すうじ}を、それぞれ{足|た}して くらべるよ。' + ex + 'ちがいは ' + Math.max(sa, sb) + ' − ' + Math.min(sa, sb) + ' ＝ ' + Math.abs(sa - sb) + '分だよ。',
+      overlay: ovRing(p.star, 22) + ovRing(p.goal, 22)
+    };
+  }
+
+  /* ================= 地図を描く ================= */
+  function busIcon(x, y) { return '<g transform="translate(' + (x - 13) + ',' + (y - 13) + ')"><rect width="26" height="26" rx="5" fill="#fff" stroke="#111" stroke-width="2"/><rect x="6" y="5" width="14" height="14" rx="2.5" fill="#111"/><rect x="8" y="7.5" width="10" height="5" fill="#fff"/><circle cx="9.5" cy="16" r="1.3" fill="#fff"/><circle cx="16.5" cy="16" r="1.3" fill="#fff"/><rect x="7.5" y="19" width="3" height="2.5" fill="#111"/><rect x="15.5" y="19" width="3" height="2.5" fill="#111"/></g>'; }
+  function railLine(x1, y1, x2, y2) { return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="#111" stroke-width="8"/><line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="#fff" stroke-width="4.5" stroke-dasharray="15 15"/>'; }
+  function stationBox(s, x, y) { const w = textW(s, 17) + 14; return '<rect x="' + (x - w / 2) + '" y="' + (y - 20) + '" width="' + w + '" height="40" rx="3" fill="#fff" stroke="#111" stroke-width="2"/>' + svgT(s, x, y + 12, { size: 17, anchor: 'middle', bold: true, halo: false }); }
+  function houseIcon(x, y) { return '<g transform="translate(' + x + ',' + y + ')"><path d="M-15 -1L0 -15L15 -1" fill="none" stroke="#111" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/><rect x="-11" y="-2" width="22" height="15" fill="#fff" stroke="#111" stroke-width="2.5"/><rect x="-4" y="3" width="8" height="10" fill="#111"/></g>'; }
+  /** しせつの名前：大きな文字で。はばが足りないときは、2行にするか 少し小さくする */
+  function facLabel(f) {
+    const gap = (XS[1] - XS[0]) - 48, edge = Math.min(XS[0], MW - XS[XS.length - 1]) - 36, avail = Math.min(gap, edge);
+    const left = QV[f.q][0] < 0, up = QV[f.q][1] < 0, x = left ? f.x - 10 : f.x + 10, an = left ? 'end' : 'start';
+    const name = f.name, one = textW(name, 1);
+    if (one * 19 <= avail) return svgT(name, x, f.y + 7, { size: 19, anchor: an });
+    const cut = name.indexOf('{');
+    if (cut > 0) {
+      const a = name.slice(0, cut), b = name.slice(cut), size = Math.max(14, Math.min(19, avail / Math.max(textW(a, 1), textW(b, 1))));
+      const lh = size * 1.5;
+      // 上の しせつは 上へ、下の しせつは 下へ 2行めをのばす（道に かさならないように）
+      return up ? svgT(a, x, f.y + 7 - lh, { size: size, anchor: an }) + svgT(b, x, f.y + 7, { size: size, anchor: an })
+        : svgT(a, x, f.y + 7, { size: size, anchor: an }) + svgT(b, x, f.y + 7 + lh, { size: size, anchor: an });
+    }
+    return svgT(name, x, f.y + 7, { size: Math.max(14, avail / one), anchor: an });
+  }
+  /** バス停の名前：はばが足りないときは 少し小さくする */
+  function stopSize(name, side) { const w = side === 'U' || side === 'D' ? 150 : 112; return Math.max(14, Math.min(17, w / textW(name, 1))); }
+  function renderTown(t, level) {
+    setGrid(t.grid);
+    let h = '<rect x="0" y="0" width="' + MW + '" height="' + MH + '" fill="#fff"/>';
+    const road = '#cfd4da';
+    XS.forEach(x => { h += '<rect x="' + (x - 8) + '" y="0" width="16" height="' + MH + '" fill="' + road + '"/>'; });
+    YS.forEach(y => { h += '<rect x="0" y="' + (y - 8) + '" width="' + MW + '" height="16" fill="' + road + '"/>'; });
+    let lg = ''; const y0 = MH;
+    if (t.rail) h += railLine(0, t.rail.y, MW, t.rail.y);
+    if (t.kind === 'train') {
+      const tr = t.train; h += railLine(tr.jrX, 0, tr.jrX, MH);
+      const pts = tr.poly.map(p => p.x + ',' + p.y).join(' ');
+      h += '<polyline points="' + pts + '" fill="none" stroke="#111" stroke-width="7" stroke-linejoin="round"/><polyline points="' + pts + '" fill="none" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/>';
+      tr.labels.forEach((p, k) => { h += '<circle cx="' + p.x + '" cy="' + p.y + '" r="15" fill="#fff" stroke="#111" stroke-width="2"/><text x="' + p.x + '" y="' + (p.y + 6) + '" font-size="17" font-weight="700" text-anchor="middle">' + tr.tt[k] + '</text>'; });
+      const jm = { x: tr.jrX, y: (tr.P.y + tr.Q.y) / 2 };
+      h += '<circle cx="' + jm.x + '" cy="' + jm.y + '" r="15" fill="#fff" stroke="#111" stroke-width="2"/><text x="' + jm.x + '" y="' + (jm.y + 6) + '" font-size="17" font-weight="700" text-anchor="middle">' + tr.jr + '</text>';
+      tr.stations.forEach(s => { h += stationBox(s.name, s.x, s.y); });
+      if (level >= 3) {
+        const s1 = tr.stations[1], toP = tr.east ? 1 : -1;
+        const labF = (txt, dir, yy) => { const x1 = s1.x - dir * 30, x2 = s1.x + dir * 30; return '<line x1="' + x1 + '" y1="' + yy + '" x2="' + x2 + '" y2="' + yy + '" stroke="#111" stroke-width="3"/>' + arrowHead(x2, yy, [dir, 0], 8) + svgT(txt, s1.x, yy - 7, { size: 17, anchor: 'middle', bold: true }); };
+        h += labF(tr.upIsP ? '{上|のぼ}り' : '{下|くだ}り', toP, s1.y - 28) + labF(tr.upIsP ? '{下|くだ}り' : '{上|のぼ}り', -toP, s1.y + 56);
+      }
+    }
+    if (t.loop) {
+      const L = t.loop, N = L.nodes.length; const pts = L.nodes.map(n => XS[n[0]] + ',' + YS[n[1]]).join(' ');
+      h += '<polygon points="' + pts + '" fill="none" stroke="#111" stroke-width="4.5" stroke-dasharray="1 8" stroke-linecap="round" stroke-linejoin="round"/>';
+      const stopK = new Set(L.stops.map(s => s.k));
+      for (let k = 0; k < N; k++) {
+        const a = nodeXY(L.nodes[k]), b = nodeXY(L.nodes[(k + 1) % N]), r = stopK.has(k) ? 0.84 : 0.55;
+        h += arrowHead(a.x + (b.x - a.x) * r, a.y + (b.y - a.y) * r, [b.x - a.x, b.y - a.y], 9);
+      }
+      h += stationBox(t.station.name, t.station.x, t.station.y);
+      L.stops.forEach(s => {
+        h += busIcon(s.x, s.y);
+        const z = stopSize(s.name, s.side);
+        if (s.side === 'U') h += svgT(s.name, s.x, s.y - 18, { size: z, anchor: 'middle', bold: true });
+        else if (s.side === 'D') h += svgT(s.name, s.x, s.y + 29 + z, { size: z, anchor: 'middle', bold: true });
+        else if (s.side === 'L') h += svgT(s.name, s.x - 17, s.y + 7, { size: z, anchor: 'end', bold: true });
+        else h += svgT(s.name, s.x + 17, s.y + 7, { size: z, anchor: 'start', bold: true });
+      });
+    }
+    if (t.routes) {
+      t.routes.forEach(r => {
+        const o = (r.style - 1) * 5; const pts = r.path.map(n => ({ x: XS[n[0]] + o, y: YS[n[1]] + o }));
+        h += '<polyline points="' + pts.map(p => p.x + ',' + p.y).join(' ') + '" fill="none" stroke="#111" stroke-width="2.8" stroke-dasharray="' + STYLES[r.style].dash + '"' + (r.style === 1 ? ' stroke-linecap="round"' : '') + '/>';
+        const a = pts[pts.length - 2], b = pts[pts.length - 1]; h += arrowHead(b.x, b.y, [b.x - a.x, b.y - a.y], 8);
+      });
+      h += houseIcon(t.home.x + QV[t.home.q][0] * 6, t.home.y + QV[t.home.q][1] * 2);
+    }
+    t.fac.forEach(f => {
+      if (t.sym) { h += symSvg(f.cat, f.x, f.y); return; }
+      h += '<circle cx="' + f.x + '" cy="' + f.y + '" r="6" fill="#111"/>' + facLabel(f);
+    });
+    if (level === 1) h += edgeDirs(MW, MH, t.rail && t.rail.top ? 26 : 0, t.kind === 'train' ? 70 : 0);   // 電車は、JRの時間の○とかさならないように少し下
+    h += northMark(34, 34) + '<rect x="1" y="1" width="' + (MW - 2) + '" height="' + (MH - 2) + '" fill="none" stroke="#111" stroke-width="2"/>';
+    // はんれい（はばが足りないときは つぎの行へ）
+    const LS = 17, LH1 = 38;
+    const fl = { x: 262, y: y0 + 40, x0: 262 };
+    const put = (w, f) => { if (fl.x + w > 784 && fl.x > fl.x0) { fl.x0 = 24; fl.x = 24; fl.y += LH1; } const s = f(fl.x, fl.y); fl.x += w + 28; return s; };
+    const lt = (s, x, y, o) => svgT(s, x, y, Object.assign({ size: LS, halo: false }, o || {}));
+    lg += scaleBar(24, y0 + 40);
+    if (t.loop) {
+      const s1 = 'バスが{通|とお}る{道|みち}と' + T.susumu + (t.kind === 'board' ? '（1{周|しゅう}' + t.loop.total + '分）' : '');
+      lg += put(72 + textW(s1, LS), (x, y) => '<line x1="' + x + '" y1="' + (y - 6) + '" x2="' + (x + 50) + '" y2="' + (y - 6) + '" stroke="#111" stroke-width="4.5" stroke-dasharray="1 8" stroke-linecap="round"/>' + arrowHead(x + 58, y - 6, [1, 0], 9) + lt(s1, x + 72, y));
+      lg += put(32 + textW(T.bs, LS), (x, y) => busIcon(x + 13, y - 6) + lt(T.bs, x + 32, y));
+      lg += put(66 + textW('{鉄道|てつどう}', LS), (x, y) => railLine(x, y - 6, x + 56, y - 6) + lt('{鉄道|てつどう}', x + 66, y));
+    }
+    if (t.kind === 'route') {
+      t.routes.map(r => r.style).sort().forEach(k => {
+        const s = STYLES[k];
+        lg += put(100, (x, y) => '<text x="' + x + '" y="' + y + '" font-size="' + LS + '" font-weight="700">' + s.n + '</text><line x1="' + (x + 24) + '" y1="' + (y - 6) + '" x2="' + (x + 84) + '" y2="' + (y - 6) + '" stroke="#111" stroke-width="2.8" stroke-dasharray="' + s.dash + '"' + (k === 1 ? ' stroke-linecap="round"' : '') + '/>' + arrowHead(x + 92, y - 6, [1, 0], 8));
+      });
+      const s2 = '：' + t.person + 'さんの' + T.ie;
+      lg += put(32 + textW(s2, LS), (x, y) => houseIcon(x + 15, y - 5) + lt(s2, x + 32, y));
+      const s3 = (t.routes.length === 2 ? 'あ・い' : 'あ・い・う') + '：' + T.ie + 'から' + t.dest.name + 'までの{道|みち}';
+      lg += put(textW(s3, LS), (x, y) => lt(s3, x, y));
+    }
+    if (t.kind === 'train') {
+      const s1 = 'の{数字|すうじ}：{駅|えき}から{次|つぎ}の{駅|えき}までの{時間|じかん}（分）';
+      lg += put(34 + textW(s1, LS), (x, y) => '<circle cx="' + (x + 14) + '" cy="' + (y - 6) + '" r="14" fill="#fff" stroke="#111" stroke-width="2"/>' + lt(s1, x + 34, y));
+      lg += put(66 + textW('JR{線|せん}', LS), (x, y) => railLine(x, y - 6, x + 56, y - 6) + lt('JR{線|せん}', x + 66, y));
+      lg += put(66 + textW('{路面電車|ろめんでんしゃ}', LS), (x, y) => '<line x1="' + x + '" y1="' + (y - 6) + '" x2="' + (x + 56) + '" y2="' + (y - 6) + '" stroke="#111" stroke-width="7"/><line x1="' + x + '" y1="' + (y - 6) + '" x2="' + (x + 56) + '" y2="' + (y - 6) + '" stroke="#fff" stroke-width="2.5"/>' + lt('{路面電車|ろめんでんしゃ}', x + 66, y));
+    }
+    let yb = fl.y + 10;   // ここから下に、表や一覧
+    if (t.kind === 'board') {
+      // バスの時間の表：「駅前」バス停から、それぞれのバス停まで何分か（問題で使うのは これだけ）
+      const S0 = t.loop.stops[0]; const y = yb + 32;
+      const head = 'バスの{時間|じかん}（「' + S0.name + '」' + T.bs + 'から）';
+      lg += lt(head, 24, y, { size: 18, bold: true });
+      const RH = 36, bh = t.table.length * RH + 8; lg += '<rect x="20" y="' + (y + 10) + '" width="560" height="' + bh + '" fill="none" stroke="#111" stroke-width="1.5"/>';
+      t.table.forEach((s, k) => {
+        const yy = y + 39 + k * RH;
+        if (k) lg += '<line x1="20" y1="' + (yy - 25) + '" x2="580" y2="' + (yy - 25) + '" stroke="#c3c9d0" stroke-width="1"/>';
+        lg += busIcon(46, yy - 6) + lt('「' + s.name + '」' + T.bs + 'まで', 68, yy) + lt(s.cum + '分', 566, yy, { bold: true, anchor: 'end' });
+      });
+      yb = y + 10 + bh;
+    }
+    if (t.kind === 'route') {
+      let y = yb + 30;
+      const head = 'ひなん{場所|ばしょ}'; lg += lt(head, 24, y, { size: 18, bold: true });
+      const x0 = 36 + textW(head, 18); let x = x0;
+      t.shelters.forEach(f => {
+        const w = 16 + textW(f.name, LS);
+        if (x + w > 784) { x = x0; y += 36; }
+        lg += '<circle cx="' + (x + 5) + '" cy="' + (y - 6) + '" r="5" fill="#111"/>' + lt(f.name, x + 16, y); x += w + 24;
+      });
+      yb = y;
+    }
+    if (t.kind === 'train') {
+      // 地図の記号：見出しのよこから ならべる（ひらがなだけのときは 名前が長いので 1行を少なく）
+      const y = yb + 30;
+      lg += lt('{地図|ちず}の{記号|きごう}', 24, y, { size: 18, bold: true });
+      const per = HIRA ? 4 : 5, stepX = HIRA ? 160 : 128, x0 = 150;
+      SYMS.forEach((s, k) => { const x = x0 + (k % per) * stepX, yy = y + Math.floor(k / per) * 36; lg += symSvg(s[1], x, yy - 6) + lt(s[0], x + 20, yy); });
+      yb = y + (Math.ceil(SYMS.length / per) - 1) * 36;
+    }
+    const LH = Math.ceil(yb - y0 + 16);
+    return { inner: h + lg, W: MW, H: MH + LH, MH: MH };
+  }
+  function renderPark(p, level) {
+    const PH = 584; let h = '<rect x="14" y="10" width="772" height="' + (PH - 20) + '" rx="110" fill="#fff" stroke="#111" stroke-width="3"/>';
+    h += '<defs><pattern id="dots" width="7" height="7" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#9aa3ad"/></pattern></defs>';
+    const ring = p.nodes.map(n => n.x + ',' + n.y).join(' ');
+    h += '<polygon points="' + ring + '" fill="none" stroke="#c3c9d0" stroke-width="15" stroke-linejoin="round"/>';
+    p.zones.forEach(z => { h += '<ellipse cx="' + z.x + '" cy="' + z.y + '" rx="' + z.rx + '" ry="' + z.ry + '" fill="url(#dots)" stroke="' + (z.pond ? '#111' : '#8b949e') + '" stroke-width="' + (z.pond ? 1.5 : 1) + '"/>' + svgT(z.name, z.x, z.y + 7, { size: 17, anchor: 'middle' }); });
+    const N = p.nodes.length;
+    const seg = (u, w, time, isA) => {
+      let s = '<line x1="' + u.x + '" y1="' + u.y + '" x2="' + w.x + '" y2="' + w.y + '" stroke="#111" stroke-width="2.8"' + (isA ? '' : ' stroke-dasharray="8 6"') + '/>';
+      s += arrowHead(u.x + (w.x - u.x) * 0.72, u.y + (w.y - u.y) * 0.72, [w.x - u.x, w.y - u.y], 9);
+      const mx = (u.x + w.x) / 2, my = (u.y + w.y) / 2, d = Math.hypot(mx - p.cx, my - p.cy) || 1, lx = mx + (mx - p.cx) / d * 28, ly = my + (my - p.cy) / d * 28;
+      s += isA ? '<rect x="' + (lx - 14) + '" y="' + (ly - 14) + '" width="28" height="28" fill="#fff" stroke="#111" stroke-width="2"/>' : '<circle cx="' + lx + '" cy="' + ly + '" r="15" fill="#fff" stroke="#111" stroke-width="2"/>';
+      return s + '<text x="' + lx + '" y="' + (ly + 6) + '" font-size="17" font-weight="700" text-anchor="middle">' + time + '</text>';
+    };
+    for (let k = 0; k < p.a; k++) h += seg(p.nodes[k], p.nodes[k + 1], p.tA[k], true);
+    for (let m = 0; m < p.b; m++) h += seg(p.nodes[(N - m) % N], p.nodes[N - m - 1], p.tB[m], false);
+    p.clusters.forEach(c => { const n = c.icons.length; c.icons.forEach((k, i) => { h += iconSvg(k, c.x + (i - (n - 1) / 2) * 26, c.y); }); });
+    let st = ''; for (let k = 0; k < 10; k++) { const r = k % 2 ? 7 : 17, a = Math.PI * k / 5; st += (p.star.x + r * Math.sin(a)).toFixed(1) + ',' + (p.star.y - r * Math.cos(a)).toFixed(1) + ' '; }
+    h += '<polygon points="' + st + '" fill="#111" stroke="#fff" stroke-width="2"/>';
+    h += '<circle cx="' + p.goal.x + '" cy="' + p.goal.y + '" r="18" fill="#fff" stroke="#111" stroke-width="2.5"/><text x="' + p.goal.x + '" y="' + (p.goal.y + 7) + '" font-size="19" font-weight="700" text-anchor="middle">あ</text>';
+    if (level === 1) h += edgeDirs(800, PH, 0);
+    h += northMark(752, 96);
+    const y0 = PH; let lg = '';
+    ICONS.forEach((ic, k) => { const x = 36 + (k % 3) * 256, y = y0 + 24 + Math.floor(k / 3) * 34; lg += iconSvg(ic[1], x, y) + svgT(ic[0], x + 20, y + 6, { size: 17, halo: false }); });
+    const yy = y0 + 104;
+    const aL = svgT('Aコース', 24, yy + 6, { size: 17, bold: true, halo: false }), ax = 30 + textW('Aコース', 17);
+    lg += aL + '<line x1="' + ax + '" y1="' + yy + '" x2="' + (ax + 44) + '" y2="' + yy + '" stroke="#111" stroke-width="2.8"/>' + arrowHead(ax + 52, yy, [1, 0], 8) + '<rect x="' + (ax + 64) + '" y="' + (yy - 12) + '" width="24" height="24" fill="#fff" stroke="#111" stroke-width="2"/>' + svgT('の{数字|すうじ}（分）', ax + 94, yy + 6, { size: 17, halo: false });
+    const bx0 = 410, bx = bx0 + 6 + textW('Bコース', 17);
+    lg += svgT('Bコース', bx0, yy + 6, { size: 17, bold: true, halo: false }) + '<line x1="' + bx + '" y1="' + yy + '" x2="' + (bx + 44) + '" y2="' + yy + '" stroke="#111" stroke-width="2.8" stroke-dasharray="8 6"/>' + arrowHead(bx + 52, yy, [1, 0], 8) + '<circle cx="' + (bx + 76) + '" cy="' + yy + '" r="13" fill="#fff" stroke="#111" stroke-width="2"/>' + svgT('の{数字|すうじ}（分）', bx + 94, yy + 6, { size: 17, halo: false });
+    return { inner: h + lg, W: 800, H: yy + 26, MH: PH };
+  }
+
+  /* ================= いちばんやさしい2つのレベル（真ん中から見た方位だけ。道は出さない） =================
+   * レベル1：○のまわりの上下左右に 形が4つ。「○から見て、▲は どの方位？」が2問、「○から見て、北にあるのは どれ？」が2問
+   * （三角は ▲ と書く。まちがえたときの「△ おしい」と まざらないように）
+   * レベル2：家のまわりに しせつの絵と名前が4つ（少しずれた位置）。家から見た方位を3問。
+   * 4問めは「○○から見て、家は どの方位？」（見る場所を 家以外にする。レベル3への つなぎ）
+   * 地図のふちに 東西南北を書く */
+  const CSH = [{ id: 'tri', ch: '▲', fill: '#ffd6a5' }, { id: 'sq', ch: '□', fill: '#bde0fe' }, { id: 'star', ch: '☆', fill: '#ffe680' }, { id: 'dia', ch: '◇', fill: '#c8f0c0' }];
+  const CDIR = [{ k: 0, w: '{北|きた}', side: '{上|うえ}', v: [0, -1] }, { k: 2, w: '{東|ひがし}', side: '{右|みぎ}', v: [1, 0] },
+    { k: 4, w: '{南|みなみ}', side: '{下|した}', v: [0, 1] }, { k: 6, w: '{西|にし}', side: '{左|ひだり}', v: [-1, 0] }];
+  /** レベル2の しせつ（短い名前だけ） */
+  const CFAC = [['{小学校|しょうがっこう}', '#ffd6a5'], ['{公園|こうえん}', '#c8f0c0'], ['{銀行|ぎんこう}', '#bde0fe'], ['{病院|びょういん}', '#ffc9c9'],
+    ['{図書館|としょかん}', '#e5d4ff'], ['パン{屋|や}', '#ffe680'], ['{花屋|はなや}', '#ffd6e8'], ['{交番|こうばん}', '#cde7f0'],
+    ['{郵便局|ゆうびんきょく}', '#ffcfa8'], ['スーパー', '#d8f5a2'], ['{本屋|ほんや}', '#f0e0c0'], ['{駅|えき}', '#d0d8e8']];
+  const CC = { x: 400, y: 290 };
+  function genCompass(level) {
+    const pool = level === 1 ? shuffle(CSH) : shuffle(CFAC).slice(0, 4).map(f => ({ id: CFAC.indexOf(f), name: f[0], fill: f[1] }));
+    const items = CDIR.map((d, i) => {
+      // レベル1は まっすぐ上下左右。レベル2は 少しずらして、きょりも かえる
+      const along = d.v[0] ? (level === 1 ? 250 : ri(175, 250)) : (level === 1 ? 175 : ri(140, 175));
+      const off = level === 1 ? 0 : ri(-35, 35);
+      const x = CC.x + d.v[0] * along + (d.v[0] ? 0 : off), y = CC.y + d.v[1] * along + (d.v[1] ? 0 : off);
+      return { shape: pool[i], dir: d, x: x, y: y };
+    });
+    return { kind: 'compass', level: level, items: items, order: level === 1 ? items.slice().sort((a, b) => CSH.indexOf(a.shape) - CSH.indexOf(b.shape)) : items.slice().sort((a, b) => a.shape.id - b.shape.id) };
+  }
+  function shapeSvg(s, x, y, r) {
+    r = r || 30; const st = ' fill="' + s.fill + '" stroke="#111" stroke-width="3.5" stroke-linejoin="round"';
+    if (s.id === 'tri') return '<polygon points="' + x + ',' + (y - r) + ' ' + (x + r * 1.05) + ',' + (y + r * 0.75) + ' ' + (x - r * 1.05) + ',' + (y + r * 0.75) + '"' + st + '/>';
+    if (s.id === 'sq') return '<rect x="' + (x - r * 0.85) + '" y="' + (y - r * 0.85) + '" width="' + (r * 1.7) + '" height="' + (r * 1.7) + '"' + st + '/>';
+    if (s.id === 'dia') return '<polygon points="' + x + ',' + (y - r * 1.1) + ' ' + (x + r * 0.85) + ',' + y + ' ' + x + ',' + (y + r * 1.1) + ' ' + (x - r * 0.85) + ',' + y + '"' + st + '/>';
+    let p = ''; for (let k = 0; k < 10; k++) { const rr = k % 2 ? r * 0.45 : r * 1.1, a = Math.PI * k / 5; p += (x + rr * Math.sin(a)).toFixed(1) + ',' + (y - rr * Math.cos(a)).toFixed(1) + ' '; }
+    return '<polygon points="' + p + '"' + st + '/>';
+  }
+  /** レベル2の しせつの絵（家と まちがえないように、屋根の平らな たてもの）と名前。名前は 絵の下 */
+  function cFacSvg(s, x, y) {
+    let h = '<rect x="' + (x - 28) + '" y="' + (y - 24) + '" width="56" height="46" fill="' + s.fill + '" stroke="#111" stroke-width="3" stroke-linejoin="round"/>';
+    [[-17, -15], [5, -15], [-17, -3]].forEach(w => { h += '<rect x="' + (x + w[0]) + '" y="' + (y + w[1]) + '" width="12" height="9" fill="#fff" stroke="#111" stroke-width="1.8"/>'; });
+    h += '<rect x="' + (x + 4) + '" y="' + (y + 2) + '" width="14" height="20" fill="#fff" stroke="#111" stroke-width="2"/>';
+    return h + svgT(s.name, x, y + 58, { size: 21, anchor: 'middle', bold: true });
+  }
+  function renderCompass(m) {
+    let h = '<rect x="0" y="0" width="' + MW + '" height="' + MH + '" fill="#fff"/>';
+    if (m.level === 1) {
+      h += '<circle cx="' + CC.x + '" cy="' + CC.y + '" r="30" fill="#fff" stroke="#111" stroke-width="4"/>';
+      m.items.forEach(it => { h += shapeSvg(it.shape, it.x, it.y); });
+    } else {
+      h += '<g transform="translate(' + CC.x + ',' + (CC.y - 4) + ') scale(1.7)">' + houseIcon(0, 0) + '</g>' + svgT(T.ie, CC.x, CC.y + 54, { size: 21, anchor: 'middle', bold: true });
+      m.items.forEach(it => { h += cFacSvg(it.shape, it.x, it.y); });
+    }
+    h += edgeDirs(MW, MH, 0) + northMark(34, 34) + '<rect x="1" y="1" width="' + (MW - 2) + '" height="' + (MH - 2) + '" fill="none" stroke="#111" stroke-width="2"/>';
+    return { inner: h, W: MW, H: MH, MH: MH };
+  }
+  const C_KEY = T.chizu + 'の{上|うえ}が{北|きた}、{右|みぎ}が{東|ひがし}、{下|した}が{南|みなみ}、{左|ひだり}が{西|にし}だよ。';
+  const CNAME = it => it.shape.name || it.shape.ch;
+  function compassQs(m, level) {
+    const c0 = level === 1 ? '○' : T.ie, cr = level === 1 ? 42 : 48;
+    const hint = { text: C_KEY + 'まず、' + c0 + 'を さがそう。', ov: ovRing(CC, cr) };
+    const dirQ = (from, to, dir, side, fromName, toName, hn) => ({
+      kind: 'cDir', type: 'choice', text: fromName + 'から' + T.miete + '、' + toName + 'は どの{方位|ほうい}にあるかな？',
+      // 北・東・南・西の じゅんばんは いつも同じ
+      choices: CDIR.map(d => d.w), labels: CDIR.map(d => plain(d.w)), answer: CDIR.indexOf(dir),
+      why: CDIR.map(d => d === dir ? '' : dirWhy(angDiff(d.k * 45, dir.k * 45))),
+      pref: CDIR.map((d, i) => i).filter(i => CDIR[i] !== dir).sort((a, b) => angDiff(CDIR[b].k * 45, dir.k * 45) - angDiff(CDIR[a].k * 45, dir.k * 45)),
+      center: true, two: true,
+      explain: C_KEY + toName + 'は ' + fromName + 'の' + side + 'にあるから、' + dir.w + 'だよ。',
+      overlay: ovCompass(from, false) + ovRing(to, 44), hint: hn || hint });
+    const whatQ = it => ({
+      kind: 'cWhat', type: 'choice', text: c0 + 'から' + T.miete + '、' + it.dir.w + 'にあるのは どれかな？',
+      choices: m.order.map(CNAME), labels: m.order.map(x => plain(CNAME(x))), answer: m.order.indexOf(it),
+      why: m.order.map(x => x === it ? '' : dirWhy(angDiff(x.dir.k * 45, it.dir.k * 45))),
+      pref: m.order.map((x, i) => i).filter(i => m.order[i] !== it).sort((a, b) => angDiff(m.order[b].dir.k * 45, it.dir.k * 45) - angDiff(m.order[a].dir.k * 45, it.dir.k * 45)),
+      center: true, two: true,
+      explain: it.dir.w + 'は ' + T.chizu + 'の' + it.dir.side + 'だよ。' + c0 + 'の' + it.dir.side + 'にあるのは ' + CNAME(it) + 'だよ。',
+      overlay: ovCompass(CC, false) + ovRing(it, 44), hint: hint });
+    const its = shuffle(m.items);
+    const own = it => dirQ(CC, it, it.dir, it.dir.side, c0, CNAME(it));
+    if (level === 1) return [own(its[0]), own(its[1]), whatQ(its[2]), whatQ(its[3])];
+    // 4問め：しせつから見て、家は どの方位？（はんたいの方位）
+    const f = its[3], back = CDIR[(CDIR.indexOf(f.dir) + 2) % 4];
+    const q4 = dirQ(f, CC, back, back.side, CNAME(f), T.ie, { text: C_KEY + 'まず、' + CNAME(f) + 'を さがそう。' + CNAME(f) + 'に {立|た}ったつもりで {考|かんが}えてね。', ov: ovRing(f, 48) });
+    q4.kind = 'cFrom';
+    return [own(its[0]), whatQ(its[1]), own(its[2]), q4];
+  }
+
+  /* ================= レベルごとの内容（問題を作る部分と、先生画面の一覧で同じ定義を使う） ================= */
+  const GENRES = [
+    { id: 'park', name: '{公園|こうえん}', sub: 'マークとコース', tname: '公園' },
+    { id: 'bus', name: 'バス', sub: 'バス{停|てい}と{進|すす}む{向|む}き', tname: 'バス' },
+    { id: 'route', name: '{道|みち}じゅん', sub: '{歩|ある}いた{道|みち}をさがす', tname: '道じゅん' },
+    { id: 'board', name: 'あんない{板|ばん}', sub: 'バスの{時間|じかん}と{行|い}き{方|かた}', tname: 'あんない板' },
+    { id: 'train', name: '{電車|でんしゃ}', sub: '{記号|きごう}と{乗|の}りかえ', tname: '電車' }
+  ];
+  const KIND = {
+    dir4: '方位（4方位）', dir8: '方位（8方位）', nearStop: '一番近いバス停', nearOf: 'バス停のすぐ近くのしせつ',
+    ahead1: 'つぎに止まるバス停', ahead: 'いくつ先のバス停か', lr: '進む向きの右・左',
+    timeRead: 'バスの時間（表を読む）', timeCalc: 'バスの時間（1周の計算）',
+    cloze1: '説明文の穴うめ（おりるバス停）', cloze2: '説明文の穴うめ（バス停・右左）', cloze3: '説明文の穴うめ（バス停・方位・右左）', cloze4: '説明文の穴うめ（バス停・方位・きょり・右左）',
+    count1: 'しせつを数える（1種類）', countAll: 'しせつの数（3種類・正しい文）', shelter: '一番近いひなん場所',
+    route2: '歩いた道（2本から・1回曲がる）', route3: '歩いた道（3本から・1回曲がる）', routeAny: '歩いた道（3本から）', routeZ: '歩いた道（3本から・2回曲がる）',
+    sym: '地図の記号（表を見て選ぶ）', nearStn: '一番近い駅', nearStn2: '2番めに近い駅', legRead: '駅と駅のあいだの時間（読む）', legSum: '何駅か先までの時間（たし算）',
+    stmt: '読み取れること（正しいのは）', stmtNeg: '読み取れること（正しくないのは）', cmp: '上り・下りのどちらが早いか＋時間', cmpWait: '上り・下りのどちらが早いか＋時間（待ち時間あり）',
+    cDir: '方位（真ん中から見て、どの方位）', cWhat: '方位（真ん中から見て、その方位にあるもの）', cFrom: '方位（しせつから見て、家はどの方位）',
+    pCount: 'マークを数える', pSum: 'コースの時間（たし算）', pCmp: 'AとBのどちらが早いか', pCmpDiff: 'どちらが早いか＋時間のちがい', pStmt: '読み取れること（正しいのは）'
+  };
+  /** まちがいの型の もとになる ことば（問題の種類ごと） */
+  const KIND_SHORT = {
+    cDir: '方位', cWhat: '方位', cFrom: '方位', dir4: '方位', dir8: '方位', nearStop: '近いバス停', nearOf: '近いしせつ', ahead1: 'バス停の順番', ahead: 'バス停の順番', lr: '右・左',
+    timeRead: '時間の読み取り', timeCalc: '時間の計算', cloze1: '説明文', cloze2: '説明文', cloze3: '説明文', cloze4: '説明文',
+    count1: '数える', countAll: '数える', shelter: '近いひなん場所', route2: '道じゅん', route3: '道じゅん', routeAny: '道じゅん', routeZ: '道じゅん',
+    sym: '記号', nearStn: '近い駅', nearStn2: '近い駅', legRead: '時間の読み取り', legSum: '時間の計算', stmt: '文の読み取り', stmtNeg: '文の読み取り',
+    cmp: '乗りかえの計算', cmpWait: '乗りかえの計算', pCount: '数える', pSum: '時間の計算', pCmp: '時間の計算', pCmpDiff: '時間の計算', pStmt: '文の読み取り'
+  };
+  const PLAN = {
+    park: { 1: ['dir4', 'pCount', 'pSum', 'pCmp'], 2: ['dir4', 'pCount', 'pSum', 'pCmp'], 3: ['dir8', 'pCount', 'pStmt', 'pCmpDiff'], 4: ['dir8', 'pCount', 'pStmt', 'pCmpDiff'] },
+    bus: { 1: ['nearStop', 'dir4', 'ahead1', 'nearOf'], 2: ['nearStop', 'dir4', 'ahead', 'lr'], 3: ['nearStop', 'dir8', 'ahead', 'lr'], 4: ['nearStop', 'dir8', 'ahead', 'lr'] },
+    route: { 1: ['count1', 'shelter', 'dir4', 'route2'], 2: ['count1', 'shelter', 'dir4', 'route3'], 3: ['countAll', 'shelter', 'dir8', 'routeAny'], 4: ['countAll', 'shelter', 'dir8', 'routeZ'] },
+    board: { 1: ['dir4', 'timeRead', 'nearStop', 'cloze1'], 2: ['dir4', 'timeRead', 'nearStop', 'cloze2'], 3: ['dir8', 'timeCalc', 'ahead', 'cloze3'], 4: ['dir8', 'timeCalc', 'ahead', 'cloze4'] },
+    train: { 1: ['sym', 'nearStn', 'dir4', 'legRead'], 2: ['dir4', 'nearStn', 'stmt', 'legSum'], 3: ['dir8', 'nearStn', 'stmt', 'cmp'], 4: ['dir8', 'nearStn2', 'stmtNeg', 'cmpWait'] }
+  };
+  /** レベル1・2は ジャンルに かかわらず 同じ（真ん中から見た方位）。レベル3〜6は、前の版のレベル1〜4（PLAN の 1〜4） */
+  const PLAN_C = { 1: ['cDir', 'cDir', 'cWhat', 'cWhat'], 2: ['cDir', 'cWhat', 'cDir', 'cFrom'] };
+  function planOf(genre, level) { return level <= 2 ? PLAN_C[level] : PLAN[genre][level - 2]; }
+  const LEVEL_NOTE = {
+    1: 'いちばんやさしい。道やしせつはなく、○のまわりの上下左右に形が4つだけ。「○から見て、▲はどの方位？」（北・東・南・西から選ぶ）が2問、「○から見て、北にあるのはどれ？」（形から選ぶ）が2問。4択。ふちに東西南北。ヒントあり。ジャンルに関係なく同じ',
+    2: '家のまわりに、しせつの絵と名前が4つ（道はない）。「家から見て、パン屋はどの方位？」「家から見て、北にあるのはどれ？」が3問。4問めは「学校から見て、家はどの方位？」（見る場所が家以外）。4択。ふちに東西南北。ヒントあり。ジャンルに関係なく同じ',
+    3: '地図はせまく、ふちに東西南北を書く。ヒントボタンあり。右・左の問題は出ない。答え方が「レベルにあわせる」のときは、すべて4択',
+    4: '4方位。地図はふつうの広さ。答え方が「レベルにあわせる」のときは、4択と数を入れる問題',
+    5: '8方位。バス停やしせつが増える。計算や文を読む問題が入る',
+    6: 'しせつが多い。待ち時間・2回曲がる道・「正しくないのは」など、条件が増える'
+  };
+  function levelTable() {
+    return [1, 2, 3, 4, 5, 6].map(lv => ({
+      level: lv, note: LEVEL_NOTE[lv],
+      genres: GENRES.map(g => ({ id: g.id, name: g.tname, items: planOf(g.id, lv).map(k => KIND[k]) }))
+    }));
+  }
+  function makeQ(kind, m, genre, level) {
+    const strict = level === 1;
+    switch (kind) {
+      case 'dir4': case 'dir8': {
+        const eight = kind === 'dir8';
+        if (genre === 'park') return qParkDir(m, eight, strict);
+        if (genre === 'route') return qDir([m.dest].concat(m.fac), m.fac, eight, 18, strict);
+        if (genre === 'train') return qDir(m.uniq, m.uniq, eight, 18, strict);
+        return qDir(m.fac, m.fac, eight, 18, strict);
+      }
+      case 'nearStop': return qNearestStop(m);
+      case 'nearOf': return qNearOf(m);
+      case 'ahead1': return qAhead1(m);
+      case 'ahead': return qAhead(m, level);
+      case 'lr': return qLR(m);
+      case 'timeRead': case 'timeCalc': return qTime(m, level);
+      case 'cloze1': case 'cloze2': case 'cloze3': case 'cloze4': return qCloze(m, level);
+      case 'count1': case 'countAll': return qCount(m, level);
+      case 'shelter': return qShelter(m);
+      case 'route2': case 'route3': case 'routeAny': case 'routeZ': return qRoute(m, level);
+      case 'sym': return qSym(m);
+      case 'nearStn': return qNearStation(m, 1, strict);
+      case 'nearStn2': return qNearStation(m, 2, strict);
+      case 'legRead': return qLegRead(m);
+      case 'legSum': return qLegSum(m);
+      case 'stmt': case 'stmtNeg': return qStatement(statementsTrain(m), kind === 'stmtNeg', T.chizu + 'と{記号|きごう}の{表|ひょう}');
+      case 'cmp': case 'cmpWait': return qTrainCompare(m);
+      case 'pCount': return qParkCount(m, level);
+      case 'pSum': return qParkSum(m, level);
+      case 'pCmp': case 'pCmpDiff': return qParkCompare(m, level);
+      case 'pStmt': return qParkStatement(m);
+    }
+    return null;
+  }
+
+  /**
+   * 1まいの地図と4問を作る（同じ genre・level・seed なら、いつも同じものができる）
+   * opts.kana：'hira' のとき、地図の中の文字をひらがなだけにする
+   */
+  function build(genre, level, seed, opts) {
+    opts = opts || {};
+    level = Math.max(1, Math.min(6, parseInt(level, 10) || 4));
+    if (!PLAN[genre]) genre = 'park';
+    const keepR = R, keepH = HIRA;
+    // 中で使うレベル（前の版の1〜4）。たねの作り方も前の版と同じ（記録から地図を作りなおせるように）
+    const ilv = level - 2;
+    R = seeded(genre + '|' + (level <= 2 ? 'c' + level : ilv) + '|' + seed);
+    HIRA = opts.kana === 'hira';
+    try {
+      if (level <= 2) {
+        const m = genCompass(level), qs = compassQs(m, level);
+        qs.forEach((q, i) => { q.no = i + 1; });
+        return { genre: genre, level: level, seed: String(seed), qs: qs, svg: renderCompass(m) };
+      }
+      for (let tr = 0; tr < 400; tr++) {
+        let m;
+        if (genre === 'bus') m = genBus(ilv, false);
+        else if (genre === 'board') m = genBus(ilv, true);
+        else if (genre === 'route') m = genRoute(ilv);
+        else if (genre === 'train') m = genTrain(ilv);
+        else m = genPark(ilv);
+        if (!m) continue;
+        const kinds = PLAN[genre][ilv];
+        // 問題を作る順番で 乱数の進み方が かわらないように、1問ずつ作る
+        const qs = kinds.map(k => { const q = makeQ(k, m, genre, ilv); if (q) q.kind = q.kind || k; return q; });
+        if (qs.some(q => !q)) continue;
+        if (!qs.every(validQ)) continue;
+        qs.forEach((q, i) => { q.no = i + 1; q.kind = kinds[i]; if (ilv !== 1) delete q.hint; });
+        const rd = genre === 'park' ? renderPark(m, ilv) : renderTown(m, ilv);
+        return { genre: genre, level: level, seed: String(seed), qs: qs, svg: rd };
+      }
+      return null;
+    } finally { R = keepR; HIRA = keepH; }
+  }
+  /** 選択肢が重ならないか・正解がひとつか */
+  function validQ(q) {
+    if (q.type === 'choice') {
+      if (!q.choices || q.choices.length < 2) return false;
+      if (q.answer < 0 || q.answer >= q.choices.length) return false;
+      const k = q.choices.map(c => String(c));
+      if (k.some((c, i) => k.indexOf(c) !== i)) return false;
+      return true;
+    }
+    const altOk = () => (q.alts || []).length >= 3 && q.alts.every(x => x.v > 0 && x.v !== q.answer) && new Set(q.alts.map(x => x.v)).size === q.alts.length;
+    if (q.type === 'number') return Number.isInteger(q.answer) && q.answer > 0 && altOk();
+    if (q.type === 'combo') return Number.isInteger(q.answer) && q.answer > 0 && (q.sel === 0 || q.sel === 1) && altOk();
+    if (q.type === 'cloze') return q.parts.filter(p => p.opts).every(p => p.opts[0] !== p.opts[1]);
+    return false;
+  }
+
+  /* ===== 答え方（2択・4択・数を入れる）にあわせて、問題の形をかえる =====
+   * style：'auto'（レベルにあわせる。レベル1〜3は すべて4択、ほかは4択と数を入れる）／'c2'／'c4'／'num'（数の問題は入力、ほかは4択）
+   * 同じ seed なら、いつも同じ選択肢になる */
+  const ANS_STYLE = { auto: 'レベルにあわせる', c2: '2択', c4: '4択', num: '数を入れる' };
+  function resolveStyle(style, level) { return ANS_STYLE[style] && style !== 'auto' ? style : (level <= 3 ? 'c4' : 'auto'); }
+  function present(q, style, level, seed) {
+    const st = resolveStyle(style, level);
+    const o = JSON.parse(JSON.stringify(q)); o.style = st;
+    const keep = R; R = seeded('p|' + seed + '|' + st + '|' + q.no);
+    try {
+      if (o.type === 'choice' && st === 'c2' && o.choices.length > 2) {
+        const pref = (o.pref && o.pref.length) ? o.pref : o.choices.map((c, i) => i).filter(i => i !== o.answer);
+        const keepIdx = [o.answer, pref[0]].sort((a, b) => a - b);
+        const pick2 = arr => arr ? keepIdx.map(i => arr[i]) : arr;
+        o.answer = keepIdx.indexOf(o.answer);
+        o.choices = pick2(o.choices); o.why = pick2(o.why); o.labels = pick2(o.labels); o.rlabels = pick2(o.rlabels);
+        o.pref = [1 - o.answer];
+        if (!o.labels) delete o.labels;
+        if (!o.rlabels) delete o.rlabels;
+      } else if (o.type === 'number' && (st === 'c2' || st === 'c4')) {
+        const unit = o.unit || '';
+        mkChoice(o, o.answer + unit, o.alts.slice(0, st === 'c2' ? 1 : 3).map(x => ({ v: x.v + unit, w: x.w })));
+        o.center = true; o.two = true;
+      } else if (o.type === 'combo' && (st === 'c2' || st === 'c4')) {
+        const unit = o.unit || '', a = o.opts[o.sel], b = o.opts[1 - o.sel];
+        const c = [{ v: b + '・' + o.other + unit, w: 'どちらが早いかのまちがい' }, { v: a + '・' + o.alts[0].v + unit, w: '時間のまちがい' },
+          { v: b + '・' + o.answer + unit, w: 'どちらが早いかのまちがい' }, { v: a + '・' + o.alts[1].v + unit, w: '時間のまちがい' }];
+        mkChoice(o, a + '・' + o.answer + unit, c.slice(0, st === 'c2' ? 1 : 4));
+        o.center = true;
+      }
+    } finally { R = keep; }
+    delete o.alts;
+    return o;
+  }
+
+  /* ===== 答えの形（文字にして送る）：choice＝"2"、number＝"15"、combo＝"1:15"、cloze＝"0,1,0" ===== */
+  function parseAns(q, a) {
+    const s = String(a === null || a === undefined ? '' : a).trim();
+    if (q.type === 'choice') { if (!/^\d$/.test(s)) return null; const v = +s; return v < q.choices.length ? v : null; }
+    if (q.type === 'number') { if (!/^\d{1,4}$/.test(s)) return null; return +s; }
+    if (q.type === 'combo') { const m = s.match(/^([01]):(\d{1,4})$/); return m ? { s: +m[1], v: +m[2] } : null; }
+    if (q.type === 'cloze') {
+      const n = q.parts.filter(p => p.opts).length; const arr = s.split(',');
+      if (arr.length !== n || !arr.every(x => x === '0' || x === '1')) return null; return arr.map(Number);
+    }
+    return null;
+  }
+  function judge(q, a) {
+    const v = parseAns(q, a); if (v === null) return false;
+    if (q.type === 'choice') return v === q.answer;
+    if (q.type === 'number') return v === q.answer;
+    if (q.type === 'combo') return v.s === q.sel && v.v === q.answer;
+    const bl = q.parts.filter(p => p.opts);
+    return bl.every((p, i) => v[i] === p.ans);
+  }
+  /** まちがいの型（記録に残すことば） */
+  function whyOf(q, a) {
+    const base = KIND_SHORT[q.kind] || '読みまちがい';
+    const v = parseAns(q, a);
+    if (v === null) return base + '（答えなし）';
+    if (q.type === 'choice') { const w = (q.why || [])[v]; return w ? base + '（' + w + '）' : base; }
+    if (q.type === 'number') { const w = (q.numWhy || {})[v]; return w ? base + '（' + w + '）' : base + (Math.abs(v - q.answer) <= 2 ? '（少しちがう）' : ''); }
+    if (q.type === 'combo') {
+      if (v.s !== q.sel) return base + '（どちらが早いかのまちがい）';
+      const w = (q.numWhy || {})[v.v]; return base + '（' + (w || '時間のまちがい') + '）';
+    }
+    const bl = q.parts.filter(p => p.opts); const bad = bl.filter((p, i) => v[i] !== p.ans).map(p => p.w);
+    return base + '（' + bad.join('・') + '）';
+  }
+  /** 答えを 人が読める ことばにする（記録・先生画面用。ふりがなをとる） */
+  function ansLabel(q, a) {
+    const v = parseAns(q, a); if (v === null) return '';
+    if (q.type === 'choice') return q.labels ? q.labels[v] : plain(q.choices[v]).replace(/<svg[\s\S]*?<\/svg>/g, '');
+    if (q.type === 'number') return v + plain(q.unit || '');
+    if (q.type === 'combo') return plain(q.opts[v.s]) + '・' + v.v + plain(q.unit || '');
+    const bl = q.parts.filter(p => p.opts);
+    return bl.map((p, i) => plain(p.opts[v[i]]).replace(/[「」]/g, '')).join('・');
+  }
+  /** 正解の答え（文字） */
+  function correctAns(q) {
+    if (q.type === 'choice') return String(q.answer);
+    if (q.type === 'number') return String(q.answer);
+    if (q.type === 'combo') return q.sel + ':' + q.answer;
+    return q.parts.filter(p => p.opts).map(p => p.ans).join(',');
+  }
+  /** 生徒に見せる正解のことば（ふりがなつき） */
+  function ansText(q) {
+    if (q.type === 'choice') return q.rlabels ? q.rlabels[q.answer] : q.choices[q.answer];
+    if (q.type === 'number') return q.answer + (q.unit || '');
+    if (q.type === 'combo') return q.ansText;
+    return q.parts.filter(p => p.opts).map(p => p.opts[p.ans].replace(/[「」]/g, '')).join('・');
+  }
+  /** 生徒に先に見せてよい形（正解・解説・重ね描き・まちがいの型をのぞく） */
+  function pubQ(q) {
+    const o = { no: q.no, kind: q.kind, type: q.type, text: q.text };
+    ['story', 'choices', 'center', 'two', 'unit', 'numLabel', 'opts', 'hint', 'choiceCenter', 'labels', 'style'].forEach(k => { if (q[k] !== undefined) o[k] = q[k]; });
+    if (q.type === 'cloze') o.parts = q.parts.map(p => p.opts ? { opts: p.opts } : { t: p.t });
+    return o;
+  }
+  /** 答え合わせのあとに見せるもの */
+  function revealOf(q) {
+    return { ans: correctAns(q), ansText: ansText(q), explain: q.explain, overlay: q.overlay };
+  }
+
+  return {
+    build: build, GENRES: GENRES, KIND: KIND, levelTable: levelTable, present: present, ANS_STYLE: ANS_STYLE,
+    judge: judge, whyOf: whyOf, ansLabel: ansLabel, correctAns: correctAns, ansText: ansText, pubQ: pubQ, revealOf: revealOf, parseAns: parseAns,
+    plain: plain, seeded: seeded
+  };
+}

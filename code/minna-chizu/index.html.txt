@@ -1,0 +1,2002 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>みんなで地図</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#eef6fd; --card:#fff; --ink:#1c2733; --sub:#49627c; --line:#c8d8e8; --soft:#f3f8fd;
+  --main:#2f7dd1; --mainsoft:#dcecfb; --deep:#1f5fa8; --ok:#2b8a3e; --oksoft:#e3f6e6; --or:#f08c00; --orsoft:#fff4dc; --warn:#c94b4b;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);
+  font-family:"BIZ UDPGothic","Hiragino Kaku Gothic ProN","Noto Sans CJK JP",sans-serif;
+  touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+rt{font-size:.5em;font-weight:400}
+button{font-family:inherit;color:inherit;touch-action:manipulation;cursor:pointer;min-width:44px;min-height:44px}
+button:disabled{cursor:default}
+input{font-family:inherit;-webkit-user-select:text;user-select:text}
+.hidden{display:none!important}
+.scroll{overflow-y:auto;-webkit-overflow-scrolling:touch}
+#app{position:absolute;inset:0;display:flex;flex-direction:column}
+.view{flex:1;display:flex;flex-direction:column;min-height:0}
+.net{flex:none;text-align:center;color:var(--sub);font-size:15px;min-height:20px;padding:2px 8px}
+.net.err{color:var(--warn);font-weight:700}
+
+/* おためし用の帯（GASでは出ない） */
+.pv{flex:none;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 12px;background:#fff4dc;border-bottom:1px solid #ecd9b0;font-size:14px}
+.pv button{background:#fff;border:2px solid var(--line);border-radius:10px;padding:0 12px;font-size:15px;min-height:40px}
+.pv button.on{border-color:var(--main);color:var(--main)}
+.pv .lab{font-weight:700;color:#8a5a00}
+
+/* 生徒 */
+.s-head{flex:none;display:flex;align-items:center;gap:8px 10px;padding:6px 10px;background:var(--main);color:#fff;flex-wrap:wrap}
+.s-head .sp{flex:1}
+.hbtn{min-height:44px;border-radius:10px;border:2px solid #fff;background:transparent;color:#fff;font-size:16px;line-height:1.8;padding:2px 12px;font-weight:700}
+.hbtn:disabled{opacity:1;border-color:transparent}
+.chipmode{border-radius:999px;background:#fff;color:var(--deep);font-weight:700;font-size:15px;padding:0 12px;line-height:1.9}
+.s-info{font-weight:700;font-size:18px;line-height:1.9;white-space:nowrap}
+.s-body{flex:1;display:flex;flex-direction:column;min-height:0}
+.idle{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:16px}
+.idle .m1{font-size:clamp(24px,4vw,40px);font-weight:700;line-height:2}
+.pickview{flex:1;display:flex;flex-direction:column;align-items:center;gap:14px;padding:14px;min-height:0}
+.pickview .m1{font-size:clamp(22px,3.6vw,34px);font-weight:700;line-height:2}
+.nicks{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;width:100%;max-width:900px}
+.nick{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:96px;background:#fff;border:3px solid var(--line);border-radius:14px;font-size:clamp(16px,2.2vw,22px);padding:6px;line-height:1.8}
+.nick .emo{font-size:clamp(34px,5vw,50px);line-height:1.15}
+.nick.on{border-color:var(--main);background:var(--mainsoft)}
+.nick small{font-size:13px;color:var(--sub)}
+.nicks.roster .nick{min-height:76px;font-size:clamp(20px,2.6vw,28px);font-weight:700}
+.pickmsg{min-height:24px;color:var(--warn);font-weight:700;text-align:center;line-height:1.9}
+.codeview{flex:1;display:flex;flex-direction:column;align-items:center;gap:12px;padding:12px;min-height:0}
+.codeview .m1{font-size:clamp(22px,3.4vw,34px);font-weight:700;text-align:center;line-height:2}
+.codeboxes{display:flex;gap:12px}
+.codebox{width:clamp(56px,9vw,80px);height:clamp(70px,11vw,96px);display:flex;align-items:center;justify-content:center;font-size:clamp(38px,6vw,60px);font-weight:700;background:#fff;border:3px solid var(--line);border-radius:14px}
+.codebox.on{border-color:var(--main);background:var(--mainsoft)}
+.keys{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;width:min(400px,100%)}
+.keys button{min-height:clamp(56px,9vh,80px);font-size:clamp(26px,4vw,36px);font-weight:700;background:#fff;border:3px solid var(--line);border-radius:14px}
+.keys button.fn{font-size:clamp(16px,2.4vw,22px);color:var(--sub)}
+.genres{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;width:100%;max-width:760px}
+@media (max-width:560px){.genres{grid-template-columns:repeat(2,1fr)}}
+.gbtn{min-height:92px;border:3px solid var(--main);border-radius:16px;background:#fff;font-size:24px;font-weight:700;line-height:1.9;padding:6px}
+.gbtn small{display:block;font-size:14px;font-weight:400;color:var(--sub);line-height:1.9}
+.gbtn.any{border-color:var(--or);background:#fff8e6}
+
+/* 地図と問題 */
+.play{flex:1;display:flex;min-height:0}
+.mapwrap{flex:1.5;min-width:0;min-height:0;padding:8px;display:flex;overflow:hidden}
+.mapwrap svg{display:block;width:100%;height:100%;background:#fff;border-radius:10px;border:2px solid #b9c9d9}
+.mapwrap .mapwait{flex:1;height:100%;display:flex;align-items:center;justify-content:center;background:#fff;border-radius:10px;border:2px solid #b9c9d9;color:var(--sub);font-size:18px}
+.panel{flex:1;min-width:300px;padding:8px 12px 10px;background:#fff;border-left:2px solid var(--line)}
+@media (max-aspect-ratio:1/1){
+  .play{flex-direction:column}
+  .mapwrap{flex:0 0 47%}
+  .panel{border-left:none;border-top:2px solid var(--line);min-width:0}
+}
+.qno{font-size:15px;color:#fff;background:var(--or);display:inline-block;border-radius:8px;padding:0 12px;font-weight:700;line-height:1.9}
+.qtext{font-size:20px;line-height:2.05;margin:4px 0 8px;font-weight:700}
+.story{font-size:18px;line-height:2.05;background:var(--soft);border:2px solid var(--line);border-radius:10px;padding:6px 10px;margin:0 0 10px;font-weight:400}
+.choices{display:grid;gap:7px}
+.choices.two{grid-template-columns:1fr 1fr}
+.cbtn{min-height:46px;border:2.5px solid var(--main);border-radius:12px;background:#fff;font-size:19px;line-height:1.85;padding:1px 10px;text-align:left;display:flex;align-items:center;gap:8px;width:100%}
+.cbtn.center{justify-content:center;text-align:center}
+.cbtn.sel{background:var(--main);color:#fff}
+.cbtn.ok{background:var(--oksoft);border-color:var(--ok);color:var(--ink)}
+.cbtn.ng{background:#f1f3f5;border-color:#adb5bd;color:#6b7785}
+.cbtn.mine{border-width:4px}
+.cbtn .tag{font-size:14px;font-weight:700;border-radius:999px;padding:0 8px;background:#fff;color:var(--ok);margin-left:auto;white-space:nowrap}
+.cbtn .tag.me{color:var(--main)}
+.cbtn .cnt{margin-left:auto;font-weight:700;color:var(--deep);white-space:nowrap}
+.cbtn svg{flex:0 0 auto}
+div.cbtn{cursor:default}
+.numrow{display:flex;align-items:center;justify-content:center;gap:8px;margin:8px 0;flex-wrap:wrap}
+.numrow input{width:96px;height:56px;font-size:28px;text-align:center;border:2.5px solid var(--main);border-radius:10px}
+.numrow .unit{font-size:22px;font-weight:700}
+.step{width:56px;height:56px;border-radius:12px;border:2.5px solid var(--main);background:#fff;font-size:24px;padding:0}
+.go{display:block;width:100%;min-height:50px;margin-top:8px;border:none;border-radius:12px;background:var(--or);color:#fff;font-size:21px;font-weight:700;line-height:1.9}
+.go:disabled{background:#cfd6dd}
+.sub{display:block;width:100%;min-height:50px;margin-top:10px;border:2.5px solid var(--main);border-radius:12px;background:#fff;color:var(--deep);font-size:19px;font-weight:700;line-height:1.9}
+.cloze{font-size:18px;line-height:2.9;font-weight:400}
+.pair{display:inline-flex;gap:4px;vertical-align:middle;margin:0 3px}
+.pair button{min-width:56px;min-height:44px;border:2.5px solid var(--main);border-radius:10px;background:#fff;font-size:17px;line-height:1.9;padding:0 8px}
+.pair button.sel{background:var(--main);color:#fff}
+.pair button.ok{background:var(--oksoft);border-color:var(--ok);color:var(--ink)}
+.pair button.ng{background:#f1f3f5;border-color:#adb5bd;color:#6b7785}
+.hintbox{margin-top:8px;border-radius:12px;padding:4px 12px;font-size:18px;line-height:2.0;background:#fff8e6;border:2.5px dashed var(--or)}
+.wait{margin-top:8px;border-radius:12px;padding:4px 12px;font-size:18px;line-height:2.0;background:var(--soft);border:2px solid var(--line);font-weight:700;text-align:center}
+.fb{margin-top:8px;border-radius:12px;padding:4px 12px;font-size:18px;line-height:2.0}
+.fb.ok{background:var(--oksoft);border:2.5px solid var(--ok)}
+.fb.ng{background:var(--orsoft);border:2.5px solid var(--or)}
+.fb.nn{background:var(--soft);border:2.5px solid var(--line)}
+.fb .head{font-size:22px;font-weight:700}
+.fb .ans{font-weight:700}
+.result{flex:1;display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px;text-align:center}
+.result .big{font-size:clamp(26px,4.4vw,44px);font-weight:700;line-height:2}
+.result .score{font-size:clamp(24px,3.6vw,36px);font-weight:700;color:var(--deep);line-height:2}
+.result .wait2{font-size:clamp(18px,2.4vw,24px);font-weight:700;color:var(--sub);line-height:2}
+.marks{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:820px}
+.mk{display:flex;flex-direction:column;align-items:center;justify-content:center;width:54px;height:60px;border-radius:12px;background:#fff;border:2px solid var(--line);font-weight:700;font-size:22px;line-height:1.1}
+.mk small{font-size:11px;color:var(--sub)}
+.mk.o{border-color:var(--ok);color:var(--ok);background:var(--oksoft)}
+.mk.x{color:var(--sub)}
+
+/* 使い方（スライド） */
+.ov{position:fixed;inset:0;background:rgba(20,40,60,.45);display:flex;align-items:center;justify-content:center;z-index:20;padding:12px}
+.box{background:#fff;border-radius:16px;padding:16px 18px;width:100%;max-width:640px;max-height:100%;font-size:18px;display:flex;flex-direction:column;gap:12px}
+.box.wide{max-width:980px}
+.box h2{margin:0;font-size:22px;color:var(--deep);line-height:1.9}
+.gstep{font-size:14px;color:var(--sub);line-height:1.9}
+.gbody{font-size:20px;line-height:2.3}
+.gbody ul{margin:0;padding-left:1.3em}
+.pbtns{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+.pbtns button{min-height:52px;padding:0 20px;border-radius:12px;font-size:19px;font-weight:700}
+.btn-main{border:none;background:var(--or);color:#fff}
+.btn-sub{border:2.5px solid var(--main);background:#fff;color:var(--deep)}
+.helpbody{font-size:16px;line-height:1.8}
+.helpbody h3{margin:8px 0 2px;font-size:17px;color:var(--deep)}
+.helpbody ol,.helpbody ul{margin:2px 0;padding-left:1.4em}
+
+/* 先生 */
+.t-head{flex:none;display:flex;align-items:center;gap:8px 12px;padding:6px 12px;background:var(--main);color:#fff;flex-wrap:wrap}
+.t-title{font-size:20px;font-weight:700;white-space:nowrap}
+.t-info{flex:1 1 200px;min-width:0;font-size:15px;line-height:1.6}
+.tool{min-height:44px;border-radius:10px;border:2px solid #fff;background:transparent;color:#fff;font-size:15px;padding:0 12px;font-weight:700}
+.codechip{background:#fff;color:var(--deep);border-radius:10px;padding:2px 12px;font-weight:700}
+.codechip b{font-size:24px;letter-spacing:.12em}
+.t-body{flex:1;min-height:0;padding:12px 16px}
+.tv{display:flex;flex-direction:column;gap:12px}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:12px 16px;display:flex;flex-direction:column;gap:10px}
+.card h3{margin:0;font-size:18px;color:var(--deep)}
+.note{font-size:14px;color:var(--sub);line-height:1.7}
+.seg{display:flex;gap:8px;flex-wrap:wrap}
+.seg button{background:#fff;border:2px solid var(--line);border-radius:10px;padding:4px 14px;font-size:16px;font-weight:700;line-height:1.6}
+.seg button.on{border-color:var(--main);background:var(--mainsoft);color:var(--deep)}
+.setlist{display:flex;flex-direction:column;gap:8px;max-height:30vh;overflow:auto}
+.setbtn{display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;background:#fff;border:2px solid var(--line);border-radius:10px;padding:6px 14px;font-size:16px;font-weight:700}
+.setbtn.on{border-color:var(--main);background:var(--mainsoft);color:var(--deep)}
+.setbtn small{color:var(--sub);flex:none}
+.numbox{display:inline-flex;align-items:center;gap:6px}
+.numbox button{width:48px;height:48px;background:#fff;border:2px solid var(--main);border-radius:10px;font-size:18px}
+.numbox input{width:72px;height:48px;text-align:center;font-size:20px;border:2px solid var(--line);border-radius:10px}
+.field{display:flex;flex-direction:column;gap:6px}
+.field>span{font-size:15px;font-weight:700;color:var(--sub)}
+.lvtable{width:100%;border-collapse:collapse;font-size:14px;line-height:1.6}
+.lvtable th,.lvtable td{border:1px solid var(--line);padding:4px 8px;vertical-align:top;text-align:left}
+.lvtable th{background:var(--mainsoft);color:var(--deep);white-space:nowrap}
+.lvtable td.lvnote{background:var(--soft);color:var(--sub)}
+.lvtable ul{margin:0;padding-left:1.1em}
+.foot{flex:none;display:flex;align-items:center;justify-content:center;gap:12px;padding:8px 16px 10px;background:#fff;border-top:1px solid var(--line);flex-wrap:wrap}
+.foot button{min-height:54px;padding:0 22px;border-radius:12px;font-size:19px;font-weight:700}
+.foot button.arm{border:2.5px solid var(--warn);color:var(--warn);background:#fff}
+.lobby{display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start}
+.qrbox{background:#fff;border:1px solid var(--line);border-radius:16px;padding:12px;display:flex;flex-direction:column;align-items:center;gap:8px;flex:none}
+.qrbox svg{display:block;width:min(44vh,320px);height:auto}
+.qrurl{font-size:13px;color:var(--sub);word-break:break-all;max-width:320px;-webkit-user-select:text;user-select:text}
+.lobbyinfo{flex:1 1 280px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.bigcode{display:flex;align-items:baseline;gap:12px;font-weight:700;color:var(--sub);font-size:clamp(18px,2.4vw,26px)}
+.bigcode b{font-size:clamp(46px,8vw,92px);line-height:1.1;color:var(--deep);letter-spacing:.16em}
+.bigqr{position:fixed;inset:0;background:#fff;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:10px}
+.bigqr svg{display:block;width:min(74vh,90vw);height:auto}
+.names{display:flex;flex-wrap:wrap;gap:8px}
+.name{background:#fff;border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:16px;font-weight:700}
+.name small{color:var(--main);margin-left:6px}
+.table{width:100%;border-collapse:collapse;font-size:16px}
+.table th{background:var(--mainsoft);color:var(--deep);text-align:left;padding:6px 8px;white-space:nowrap}
+.table td{padding:6px 8px;border-bottom:1px solid var(--line)}
+.table .num{text-align:right;white-space:nowrap}
+.tag2{display:inline-block;padding:0 10px;border-radius:999px;font-size:.9em;font-weight:700;background:var(--soft);color:var(--sub)}
+.tag2.play{background:var(--mainsoft);color:var(--deep)}
+.tag2.done{background:var(--oksoft);color:var(--ok)}
+.typelist{display:flex;flex-wrap:wrap;gap:8px}
+.typelist span{background:var(--soft);border-radius:999px;padding:4px 12px;font-weight:700;font-size:15px}
+.typelist b{color:var(--warn);margin-left:6px}
+.anslist{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.anslist div{background:var(--soft);border-radius:10px;padding:4px 10px;font-size:17px;font-weight:700}
+.anslist b{color:var(--deep);margin-left:8px}
+#teacher.live .t-head{display:none}
+.danger{background:#fff;border:2px solid var(--line);border-radius:10px;color:var(--sub);padding:0 14px;font-size:15px;align-self:flex-start;font-weight:700}
+.danger.arm{border-color:var(--warn);color:var(--warn)}
+.namelist{display:flex;flex-wrap:wrap;gap:8px}
+.namelist button{background:#fff;border:2px solid var(--line);border-radius:10px;padding:2px 12px;font-size:16px}
+.namelist button.arm{border-color:var(--warn);color:var(--warn)}
+.stutable-wrap{max-height:52vh;overflow:auto}
+.stutable .numbox button{width:40px;height:40px}
+.stutable .numbox input{width:52px;height:40px;font-size:17px}
+.stutable .seg button{min-height:40px;padding:0 10px;font-size:15px}
+.stutable .genresel{min-height:40px;font-size:15px;border:2px solid var(--main);border-radius:10px;background:#fff;padding:0 6px;font-family:inherit}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="pv" class="pv hidden">
+    <span class="lab">おためし（にせのサーバーで動いています）</span>
+    <span id="pvSwitch"><button id="pvT" type="button">先生の画面</button><button id="pvS" type="button">生徒の画面</button></span>
+    <span id="pvTeach" class="hidden"><span class="lab">先生の役：</span>
+      <button data-d="teacherStart" type="button">受付を始める</button>
+      <button data-d="teacherBegin" type="button">はじめる</button>
+      <button data-d="teacherClose" type="button">しめきる</button>
+      <button data-d="teacherReveal" type="button">答え合わせ</button>
+      <button data-d="teacherNext" type="button">つぎへ</button>
+      <button data-d="teacherEnd" type="button">終わる</button>
+      <button data-d="soloMode" type="button">ひとりずつにする</button>
+      <button data-d="allMode" type="button">みんなでにする</button>
+    </span>
+  </div>
+
+  <!-- 生徒用の使い方（スライド） -->
+  <div id="guideOv" class="ov hidden"><div class="box">
+    <div id="guideStep" class="gstep"></div>
+    <h2 id="guideTitle"></h2>
+    <div id="guideBody" class="gbody"></div>
+    <div class="pbtns"><button id="guideSkip" class="btn-sub" type="button"></button><button id="guideNext" class="btn-main" type="button"></button></div>
+  </div></div>
+
+  <!-- 先生用の使い方 -->
+  <div id="helpOv" class="ov hidden"><div class="box wide scroll">
+    <h2>使い方（先生向け）</h2>
+    <div id="helpBody" class="helpbody"></div>
+    <div class="pbtns"><button id="helpClose" class="btn-main" type="button">閉じる</button></div>
+  </div></div>
+
+  <!-- 生徒 -->
+  <section id="student" class="view hidden">
+    <header class="s-head">
+      <button id="sNameBtn" class="hbtn hidden" type="button"></button>
+      <span id="sMode" class="chipmode hidden"></span>
+      <span class="sp"></span>
+      <span id="sInfo" class="s-info"></span>
+      <button id="sHelpBtn" class="hbtn" type="button"></button>
+    </header>
+    <div class="s-body">
+      <div id="sCode" class="codeview hidden">
+        <div id="sCodeM" class="m1"></div>
+        <div id="sCodeBoxes" class="codeboxes"></div>
+        <div id="sCodeMsg" class="pickmsg"></div>
+        <div id="sKeys" class="keys"></div>
+      </div>
+      <div id="sPick" class="pickview scroll hidden">
+        <div id="sPickTitle" class="m1"></div>
+        <div id="sNicks" class="nicks"></div>
+        <div id="sPickMsg" class="pickmsg"></div>
+        <button id="sPickBack" class="btn-sub hidden" type="button" style="min-height:52px;border-radius:12px;padding:0 20px;font-size:19px;font-weight:700"></button>
+      </div>
+      <div id="sIdle" class="idle"><div id="sIdleM" class="m1"></div></div>
+      <div id="sGenre" class="pickview scroll hidden">
+        <div id="sGenreM" class="m1"></div>
+        <div id="sGenres" class="genres"></div>
+      </div>
+      <div id="sPlay" class="play hidden">
+        <div id="sMap" class="mapwrap"></div>
+        <div id="sPanel" class="panel scroll"></div>
+      </div>
+      <div id="sResult" class="result scroll hidden"></div>
+    </div>
+    <div id="sNet" class="net"></div>
+  </section>
+
+  <!-- 先生 -->
+  <section id="teacher" class="view hidden">
+    <header class="t-head">
+      <div class="t-title">みんなで地図</div>
+      <div id="tInfo" class="t-info"></div>
+      <div id="tCode" class="codechip hidden"></div>
+      <button id="tHelpBtn" class="tool" type="button">使い方</button>
+      <button id="tQrBtn" class="tool" type="button">QRコード</button>
+      <button id="tStuBtn" class="tool" type="button">生徒ごとの設定</button>
+      <button id="tSetBtn" class="tool" type="button">くわしい設定</button>
+    </header>
+    <div id="tBody" class="t-body scroll">
+      <!-- 受付の前 -->
+      <div id="tvStart" class="tv hidden">
+        <div class="card">
+          <h3>1. 進め方</h3>
+          <div class="seg" id="segMode">
+            <button data-v="all" type="button">みんなで（先生が「つぎの問題へ」を押すまで、みんな同じ問題で待つ）</button>
+            <button data-v="solo" type="button">ひとりずつ（自分で答えて、自分でつぎに進む）</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3>2. ジャンル</h3>
+          <div class="seg" id="segGenre"></div>
+          <div id="genreNote" class="note"></div>
+        </div>
+        <div class="card">
+          <h3>3. レベル</h3>
+          <div class="seg" id="segLevel">
+            <button data-v="1" type="button">1</button>
+            <button data-v="2" type="button">2</button>
+            <button data-v="3" type="button">3</button>
+            <button data-v="4" type="button">4</button>
+            <button data-v="5" type="button">5</button>
+            <button data-v="6" type="button">6</button>
+          </div>
+          <div id="levelNote" class="note"></div>
+          <div id="levelDetail"></div>
+          <div id="soloBox" class="hidden" style="display:flex;flex-direction:column;gap:10px">
+            <div class="field"><span>1回の時間（分）</span>
+              <div class="numbox" id="nbTime"><button type="button" data-d="-1">▽</button><input type="text" inputmode="numeric"><button type="button" data-d="1">△</button></div>
+              <div class="note">時間になったら、答えている問題が終わったところで結果の画面になります。はじめは5分です。</div>
+            </div>
+            <div class="field"><span>レベルの自動上下</span>
+              <div class="seg" id="segAuto"><button data-v="1" type="button">オン</button><button data-v="0" type="button">オフ（生徒ごとの設定のレベルのまま進む）</button></div>
+            </div>
+            <div class="field"><span>つづけて何問正解したら1つ上げるか</span>
+              <div class="numbox" id="nbUp"><button type="button" data-d="-1">▽</button><input type="text" inputmode="numeric"><button type="button" data-d="1">△</button></div>
+            </div>
+            <div class="field"><span>つづけて何問まちがえたら1つ下げるか</span>
+              <div class="numbox" id="nbDown"><button type="button" data-d="-1">▽</button><input type="text" inputmode="numeric"><button type="button" data-d="1">△</button></div>
+            </div>
+            <div class="note">レベルが上下するのは、つぎの地図からです。生徒の画面には、レベルの上下は出ません。自動で決まったレベルは、生徒設定には上書きせず、記録に残します。</div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>4. 答え方</h3>
+          <div class="seg" id="segStyle">
+            <button data-v="auto" type="button">レベルにあわせる</button>
+            <button data-v="c2" type="button">2択</button>
+            <button data-v="c4" type="button">4択</button>
+            <button data-v="num" type="button">数を入れる</button>
+          </div>
+          <div class="note">「レベルにあわせる」は、レベル1〜3はすべて4択、レベル4〜6は4択と数を入れる問題です。「数を入れる」は、時間や数を答える問題を入力にして、ほかは4択にします。地図の名前や記号を選ぶ問題、説明文の穴うめは、どの答え方でも選んで答えます。<br>生徒ごとに変えるときは、上の「生徒ごとの設定」か、スプレッドシートの「生徒設定」タブの「答え方」で決めます（みんなでのときも、その生徒の画面だけ、その答え方になります）。</div>
+        </div>
+        <div class="card">
+          <h3>5. 生徒の呼び方</h3>
+          <div class="seg" id="segNameMode">
+            <button data-v="roster" type="button">名簿から自分の名前を選ぶ</button>
+            <button data-v="chara" type="button">どうぶつのキャラを選ぶ</button>
+            <button data-v="guest" type="button">名前なし（ゲスト1、ゲスト2…）</button>
+          </div>
+          <div id="rosterField" class="field">
+            <span>使う名簿（スプレッドシートの「名簿」タブ）</span>
+            <div id="rosterList" class="setlist"></div>
+            <div id="rosterNote" class="note"></div>
+            <button id="makeRoster" class="danger hidden" type="button">「名簿」タブを作る</button>
+          </div>
+          <div id="guestNote" class="note hidden">名前を選ぶ画面は出ません。iPadごとに「ゲスト1」「ゲスト2」と番号がつき、記録の「名前」の列に入ります。同じiPadなら、つぎの回も同じゲストです。「生徒ごとの設定」にも「ゲスト○」で出ます。</div>
+          <div class="note">変えると、みんな選びなおしになります。</div>
+        </div>
+        <div class="card">
+          <h3>6. 参加コード（4けた）</h3>
+          <div class="seg" id="segCode"><button data-v="1" type="button">あり</button><button data-v="0" type="button">なし</button></div>
+          <div class="note">「あり」にすると、コードを入れたiPadだけが参加できます。QRコードを読み取ると、コードは自動で入ります。</div>
+        </div>
+        <div class="card">
+          <h3>すべてのレベルの内容（どの地図も4問）</h3>
+          <div id="levelTable"></div>
+          <div class="note">ジャンルによるむずかしさのちがいが出にくいように、むずかしいジャンル（あんない板・電車）は、同じレベルでも条件を少なくしています。</div>
+        </div>
+      </div>
+      <div id="tvLobby" class="tv hidden"></div>
+      <div id="tvLive" class="play hidden" style="height:100%">
+        <div id="tMap" class="mapwrap"></div>
+        <div id="tPanel" class="panel scroll"></div>
+      </div>
+      <div id="tvBoard" class="tv hidden"></div>
+    </div>
+    <footer id="tFoot" class="foot"></footer>
+    <div id="tNet" class="net"></div>
+  </section>
+
+  <div id="bigQr" class="bigqr hidden"></div>
+
+  <!-- くわしい設定 -->
+  <div id="setOv" class="ov hidden"><div class="box scroll">
+    <h2>くわしい設定</h2>
+    <div class="field"><span>生徒の画面の文字（地図の中の文字も）</span>
+      <div class="seg" id="segKana"><button data-v="ruby" type="button">漢字にふりがな</button><button data-v="hira" type="button">ひらがなだけ</button></div>
+    </div>
+    <div class="field"><span>生徒の画面の使い方の説明（参加のあとに出ます）</span>
+      <div class="seg" id="segGuide"><button data-v="0" type="button">はじめて使うiPadだけ</button><button data-v="1" type="button">毎回出す</button></div>
+      <div class="note">どちらでも、生徒の画面の「つかいかた」ボタンで、いつでも開けます。</div>
+    </div>
+    <div class="field"><span>効果音</span>
+      <div class="seg" id="segSound"><button data-v="1" type="button">オン</button><button data-v="0" type="button">オフ</button></div>
+    </div>
+    <div class="field"><span>選ばれている名前（2回押すと、その人だけ選びなおし）</span>
+      <div id="memberList" class="namelist"></div>
+      <button id="clearNames" class="danger" type="button">みんなに選びなおしてもらう</button>
+    </div>
+    <div class="field"><span>参加コードを新しくする</span>
+      <button id="newCode" class="danger" type="button">新しいコードにする</button>
+    </div>
+    <label class="field"><span>QRコードにするアドレス（ふつうは空のままで大丈夫です）</span>
+      <input id="qrUrlIn" type="text" inputmode="url" placeholder="空なら、このアプリのアドレスを使います" style="font-size:16px;padding:8px;border:2px solid var(--line);border-radius:10px">
+    </label>
+    <div class="pbtns"><button id="setClose" class="btn-main" type="button">閉じる</button></div>
+  </div></div>
+
+  <!-- 生徒ごとの設定 -->
+  <div id="stuOv" class="ov hidden"><div class="box wide scroll">
+    <h2>生徒ごとの設定</h2>
+    <div class="note">答え方は、みんなで・ひとりずつの両方で使います。「全体」のときは、受付の前の画面の「4. 答え方」にしたがいます。<br>ジャンル・レベル（1〜6）・自動上下は、ひとりずつで使います（みんなでは、全員が同じ地図のため）。ジャンルが「全体」のときは、受付の前の画面の「2. ジャンル」にしたがいます。レベルが0のときは「指定なし」です（開始レベルは、受付の前の画面で選んだレベル、最低は1、最高は6）。自動上下は「ふつう」のとき、全体の設定にしたがいます。<br>スプレッドシートの「生徒設定」タブを直接書きかえても同じです。</div>
+    <div id="stuGroup" class="note"></div>
+    <div id="stuBody" class="stutable-wrap"></div>
+    <div id="stuMsg" class="note"></div>
+    <div class="pbtns"><button id="stuClose" class="btn-sub" type="button">閉じる</button><button id="stuSave" class="btn-main" type="button">保存する</button></div>
+  </div></div>
+</div>
+<script>
+'use strict';
+/* ===== 標準動作の無効化（ズーム・スクロール・ダブルタップ） ===== */
+document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
+document.addEventListener('touchmove', function (e) {
+  if (!e.target.closest || !e.target.closest('.scroll')) e.preventDefault();
+}, { passive: false });
+var lastTouchEnd = 0;
+document.addEventListener('touchend', function (e) {
+  var now = Date.now();
+  // ボタン・入力欄などは対象外（preventDefault すると click が来なくなるため）
+  var op = e.target.closest && e.target.closest('button,input,textarea,select,label,a,[data-tap]');
+  if (!op && now - lastTouchEnd < 300) e.preventDefault();
+  lastTouchEnd = now;
+}, { passive: false });
+
+/* ===== 基本 ===== */
+const RAW_PAGE = '<?!= page ?>';
+const RAW_CODE = '<?!= code ?>';
+const HAS_GAS = typeof google !== 'undefined' && google.script && google.script.run;
+const QR_LIB = 'https:' + '//cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
+const SVG_NS = 'http:' + '//www.w3.org/2000/svg';
+const NICKS = ['🐰 うさぎ', '🐶 いぬ', '🐱 ねこ', '🐻 くま', '🐼 パンダ', '🦁 ライオン', '🐯 とら', '🐘 ぞう',
+  '🦒 きりん', '🐵 さる', '🐧 ペンギン', '🐸 かえる', '🐢 かめ', '🐬 いるか', '🦊 きつね', '🐹 ハムスター'];
+const MODE_LABEL = { all: 'みんなで', solo: 'ひとりずつ' };
+const $ = id => document.getElementById(id);
+let active = '';
+
+/** localStorage（使えないときは、画面を開いている間だけ覚える） */
+const MEM = {};
+function lsGet(k) {
+  try { const v = localStorage.getItem(k); return v === null ? (MEM[k] === undefined ? null : MEM[k]) : v; } catch (e) { return MEM[k] === undefined ? null : MEM[k]; }
+}
+function lsSet(k, v) {
+  MEM[k] = v;
+  try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* 保存できなくても続ける */ }
+}
+
+/** サーバーを呼ぶ（GASがないときは、画面の中のにせサーバー DEMO） */
+function api(fn) {
+  const args = Array.prototype.slice.call(arguments, 1);
+  return new Promise((resolve, reject) => {
+    if (HAS_GAS) {
+      const r = google.script.run.withSuccessHandler(resolve).withFailureHandler(reject);
+      r[fn].apply(r, args);
+    } else {
+      setTimeout(() => {
+        try { resolve(JSON.parse(JSON.stringify(DEMO.call(fn, args)))); } catch (e) { reject(e); }
+      }, 120);
+    }
+  });
+}
+/** 許可のエラーは、直し方をふつうの言葉で */
+function errText(e, base) {
+  const m = String((e && e.message) || e || '');
+  if (/権限|permission|authoriz|許可/i.test(m)) return 'エディタで setup を実行して許可し、新バージョンでデプロイしてください';
+  return (base || 'うまくいきませんでした') + (m ? '（' + m + '）' : '');
+}
+
+/** 端末ごとの番号（同じアカウントでみんなが入っても見分ける） */
+const CID = (() => {
+  const K = 'chizuCid';
+  const got = lsGet(K);
+  if (got) return got;
+  const v = 'c' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  lsSet(K, v);
+  return v;
+})();
+const apiS = (fn, ...args) => api(fn, CID, ...args);
+
+/* ===== 文字 ===== */
+function esc(s) {
+  return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+}
+let KANA_ONLY = false;
+/** {漢字|かな} を ruby に（先生が「ひらがなだけ」にしたときは、かなだけ） */
+function R(s) {
+  const h = esc(s);
+  if (KANA_ONLY) return h.replace(/\{([^|}]+)\|([^}]+)\}/g, '$2');
+  return h.replace(/\{([^|}]+)\|([^}]+)\}/g, '<ruby>$1<rt>$2</rt></ruby>');
+}
+/** 先生の画面の文字（ふりがなは出さない） */
+function P(s) { return esc(String(s === null || s === undefined ? '' : s).replace(/\{([^|}]+)\|([^}]+)\}/g, '$1')); }
+/** 選択肢（先頭に絵（svg）があるときは、絵はそのまま） */
+function choiceHtml(c, f) {
+  const m = String(c).match(/^(<svg[\s\S]*?<\/svg>)([\s\S]*)$/);
+  return m ? m[1] + (m[2] ? '<span>' + f(m[2]) + '</span>' : '') : '<span>' + f(c) + '</span>';
+}
+function H(tag, cls, inner, attrs) {
+  return '<' + tag + (cls ? ' class="' + cls + '"' : '') + (attrs ? ' ' + attrs : '') + '>' + (inner === undefined ? '' : inner) + '</' + tag + '>';
+}
+/** 中身が変わったときだけ書きかえる。空にするときは要素ごと入れかえる（iOSで消した文字が残るのを防ぐ） */
+function setHtml(el, h) {
+  if (typeof el === 'string') el = $(el);
+  if (!el) return el;
+  if (el._h === h) return el;
+  if (h === '' && el.innerHTML !== '') {
+    const n = el.cloneNode(false);
+    n._h = '';
+    el.replaceWith(n);
+    return n;
+  }
+  el._h = h;
+  el.innerHTML = h;
+  return el;
+}
+function setText(id, t, err) {
+  const el = $(id);
+  if (!el) return;
+  el.classList.toggle('err', !!err);
+  setHtml(el, esc(t));
+}
+function markSeg(id, val) {
+  $(id).querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === String(val)));
+}
+function show1(ids, on) { ids.forEach(id => $(id).classList.toggle('hidden', id !== on)); }
+
+/* ===== 効果音（iPadは、タップの中でないと音が出ないので、タップの最初で解錠する） ===== */
+const Snd = (function () {
+  let ctx = null;
+  const api2 = { on: true };
+  function get() {
+    if (!ctx) { const C = window.AudioContext || window.webkitAudioContext; if (C) { try { ctx = new C(); } catch (e) { ctx = null; } } }
+    return ctx;
+  }
+  api2.unlock = function () {
+    const c = get();
+    if (!c) return;
+    try {
+      if (c.state === 'suspended') c.resume();
+      const b = c.createBuffer(1, 1, 22050), s = c.createBufferSource();
+      s.buffer = b; s.connect(c.destination); s.start(0);
+    } catch (e) { /* 音が出なくても続ける */ }
+  };
+  function tone(f, t0, dur, vol) {
+    const c = ctx; if (!c) return;
+    const o = c.createOscillator(), g = c.createGain(), t = c.currentTime + t0;
+    o.type = 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(c.destination);
+    o.start(t); o.stop(t + dur + 0.05);
+  }
+  api2.play = function (ok) {
+    if (!api2.on) return;
+    const c = get(); if (!c) return;
+    try {
+      if (c.state === 'suspended') c.resume();
+      if (ok) { tone(660, 0, 0.16, 0.11); tone(880, 0.14, 0.26, 0.11); } else tone(392, 0, 0.28, 0.05);   // まちがいは、やわらかい音
+    } catch (e) { /* 音が出なくても続ける */ }
+  };
+  return api2;
+})();
+['touchstart', 'pointerdown', 'mousedown', 'keydown'].forEach(ev =>
+  document.addEventListener(ev, function () { Snd.unlock(); }, { capture: true, passive: true }));
+
+/* ===== 数字の欄（△▽ボタンと直接入力） ===== */
+function toNum(v) { return parseInt(String(v).replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/[^0-9]/g, ''), 10); }
+function initNum(id, min, max, cb) {
+  const box = $(id), inp = box.querySelector('input');
+  const apply = d => {
+    let cur = toNum(inp.value); if (isNaN(cur)) cur = min;
+    cur = Math.max(min, Math.min(max, cur + d));
+    inp.value = cur; box._dirty = Date.now();
+    cb(cur);
+  };
+  box.addEventListener('click', e => { const b = e.target.closest('button'); if (b) apply(parseInt(b.dataset.d, 10) || 0); });
+  inp.addEventListener('change', () => apply(0));
+}
+function setNum(id, v) {
+  const box = $(id), inp = box.querySelector('input');
+  if (document.activeElement === inp || Date.now() - (box._dirty || 0) < 2500) return;
+  inp.value = v;
+}
+
+/* ===== 地図の表示 ===== */
+function mapSvg(svg) {
+  if (!svg) return '<div class="mapwait">' + R('{地図|ちず}を {読|よ}みこんでいるよ…') + '</div>';
+  return '<svg data-w="' + svg.W + '" data-h="' + svg.H + '" viewBox="-6 -6 ' + (svg.W + 12) + ' ' + (svg.H + 12) + '" preserveAspectRatio="xMidYMid meet" font-family="\'BIZ UDPGothic\',\'Hiragino Kaku Gothic ProN\',\'Noto Sans CJK JP\',sans-serif">' +
+    svg.inner + '<g class="ovHint"></g><g class="ovAns"></g></svg>';
+}
+/** 地図と、その下の説明（はんれい）が、スクロールなしで ぜんぶ入る（svg の preserveAspectRatio で 自動で ちぢむ） */
+function fitMap(wrap) { const svg = wrap.querySelector('svg'); if (svg) svg.style.width = ''; }
+function fitAllMaps() { ['sMap', 'tMap'].forEach(id => { const w = document.getElementById(id); if (w && w.offsetParent) { w._fit = 0; fitMap(w); } }); }
+window.addEventListener('resize', () => setTimeout(fitAllMaps, 60));
+window.addEventListener('orientationchange', () => setTimeout(fitAllMaps, 300));
+function setOverlay(wrap, hint, ans) {
+  const svg = wrap.querySelector('svg'); if (!svg) return;
+  const a = svg.querySelector('.ovAns'), h = svg.querySelector('.ovHint');
+  if (a && a._h !== ans) { a._h = ans; a.innerHTML = ans; }
+  if (h && h._h !== hint) { h._h = hint; h.innerHTML = hint; }
+}
+
+/* ===== 問題の表示（生徒・先生で同じ見た目） =====
+ * o.f：文字の関数（生徒 R・先生 P）
+ * o.sel：いま選んでいるもの {c:選んだ番号, n:数, s:組の番号, cz:[穴うめ]}
+ * o.mine：送った答え（文字） / o.rev：答え合わせ（{ans, ansText, explain}） / o.lock：押せない
+ * o.counts：先生の画面の人数（choice は番号ごと）
+ */
+function parseMine(q, a) {
+  const s = String(a || '');
+  if (q.type === 'choice') return { c: s === '' ? -1 : +s };
+  if (q.type === 'number') return { n: s };
+  if (q.type === 'combo') { const m = s.match(/^(\d):(\d+)$/); return m ? { s: +m[1], n: m[2] } : { s: -1, n: '' }; }
+  return { cz: s ? s.split(',').map(Number) : [] };
+}
+function qHtml(q, o) {
+  const f = o.f;
+  let h = '';
+  if (q.story) h += H('div', 'story', f(q.story));
+  h += H('div', 'qtext', f(q.text));
+  const lock = !!o.lock;
+  const sel = o.sel || {};
+  const rev = o.rev ? parseMine(q, o.rev.ans) : null;
+  const mine = o.mine !== undefined && o.mine !== '' ? parseMine(q, o.mine) : null;
+  const tag = lock ? 'div' : 'button';
+  const btn = (cls, inner, attrs) => '<' + tag + ' class="' + cls + '"' + (lock ? '' : ' type="button"') + (attrs ? ' ' + attrs : '') + '>' + inner + '</' + tag + '>';
+  if (q.type === 'choice' || q.type === 'combo') {
+    const list = q.type === 'choice' ? q.choices : q.opts;
+    const key = q.type === 'choice' ? 'c' : 's';
+    const two = q.type === 'combo' || q.two || list.length === 2;
+    h += '<div class="choices' + (two ? ' two' : '') + '">';
+    list.forEach((c, k) => {
+      let cls = 'cbtn' + (q.center || q.type === 'combo' || q.choiceCenter ? ' center' : '');
+      let tg = '';
+      const picked = mine ? mine[key] === k : sel[key] === k;
+      if (rev) {
+        if (rev[key] === k) { cls += ' ok'; tg = H('span', 'tag', f('{正解|せいかい}')); }
+        else if (picked) { cls += ' ng'; }
+        if (picked) { cls += ' mine'; if (rev[key] !== k) tg = H('span', 'tag me', f('{選|えら}んだよ')); }
+      } else if (picked) cls += ' sel';
+      const cnt = o.counts && q.type === 'choice' ? H('span', 'cnt', (o.counts[k] || 0) + '人') : '';
+      h += btn(cls, choiceHtml(c, f) + tg + cnt, 'data-' + key + '="' + k + '"');
+    });
+    h += '</div>';
+  }
+  if (q.type === 'number' || q.type === 'combo') {
+    if (rev || mine || lock) {
+      const v = mine ? mine.n : '';
+      if (v !== '' && v !== undefined && o.f === R) h += H('div', 'wait', f('あなたの {答|こた}え：') + esc(v) + f(q.unit || ''));
+    } else {
+      h += '<div class="numrow">' + (q.numLabel ? '<span class="unit">' + f(q.numLabel) + '</span>' : '') +
+        '<button class="step" data-d="-1" type="button" aria-label="へらす">▽</button><input class="numIn" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off"><span class="unit">' + f(q.unit || '') + '</span><button class="step" data-d="1" type="button" aria-label="ふやす">△</button></div>';
+    }
+  }
+  if (q.type === 'cloze') {
+    h += '<div class="cloze story">';
+    let bi = 0;
+    q.parts.forEach(p => {
+      if (!p.opts) { h += f(p.t); return; }
+      const my = mine ? mine.cz[bi] : (sel.cz || [])[bi];
+      const right = rev ? rev.cz[bi] : -1;
+      h += '<span class="pair" data-b="' + bi + '">' + p.opts.map((x, k) => {
+        let cls = '';
+        if (rev) { if (right === k) cls = 'ok'; else if (my === k) cls = 'ng'; }
+        else if (my === k) cls = 'sel';
+        return btn(cls, f(x), 'data-o="' + k + '"');
+      }).join('') + '</span>';
+      bi++;
+    });
+    h += '</div>';
+  }
+  return h;
+}
+/** 選んでいるものを答えの文字にする（そろっていないときは ''） */
+function selToAns(q, sel, numV) {
+  if (q.type === 'choice') return sel.c >= 0 ? String(sel.c) : '';
+  const n = toNum(numV);
+  if (q.type === 'number') return isNaN(n) ? '' : String(n);
+  if (q.type === 'combo') return (sel.s >= 0 && !isNaN(n)) ? sel.s + ':' + n : '';
+  const k = q.parts.filter(p => p.opts).length;
+  const cz = sel.cz || [];
+  for (let i = 0; i < k; i++) if (cz[i] !== 0 && cz[i] !== 1) return '';
+  return cz.slice(0, k).join(',');
+}
+/** パネルの中のボタンをおしたとき：選んでいるものを変える。変わったら true */
+function applyTap(q, sel, t) {
+  let b;
+  if ((b = t.closest('[data-c]'))) { sel.c = +b.dataset.c; return true; }
+  if ((b = t.closest('[data-s]'))) { sel.s = +b.dataset.s; return true; }
+  if ((b = t.closest('.pair [data-o]'))) { const bi = +b.closest('.pair').dataset.b; sel.cz = sel.cz || []; sel.cz[bi] = +b.dataset.o; return true; }
+  return false;
+}
+function stepNum(panel, d) {
+  const inp = panel.querySelector('.numIn'); if (!inp) return '';
+  let v = toNum(inp.value); if (isNaN(v)) v = 0;
+  v = Math.max(0, Math.min(999, v + d));
+  inp.value = v;
+  return String(v);
+}
+</script>
+<script>
+const MG = <?!= mapgen ?>;
+</script>
+<script>
+/* ===== おためし用のにせサーバー（GASでは使わない。Code.gs と同じ名前・同じ返り値） ===== */
+var DEMO = HAS_GAS ? null : (function () {
+  const ROSTER = { '1組': ['山田 花子', 'すずき あおい', '田中 はると', 'たかはし けんた', 'いとう さくら', 'わたなべ そうた'], '2組': ['さとう ゆうと', 'かとう みお'] };
+  const BOTS = ['すずき あおい', '田中 はると', 'たかはし けんた'];
+  const GIDS = ['park', 'bus', 'route', 'board', 'train'];
+  const set = { mode: 'all', genreMode: 'mix', genre: 'park', level: 4, timeMin: 5, nameMode: 'roster', rosterGroup: '1組', codeOn: false, code: '4821',
+    kana: 'ruby', sound: true, qrUrl: '', auto: true, upN: 3, downN: 2, guideEvery: false, style: 'auto' };
+  const DEF = { round: 0, phase: 'wait', sid: '', mode: 'all', mapNo: 0, qi: 0, genre: '', level: 4, seed: '', genreMode: 'mix', genrePick: 'park',
+    openedAt: 0, startedAt: 0, timeMin: 5, committed: -1, hintOn: false, genres: [] };
+  const stuCfg = { '田中 はると': { lv: 1, lo: 1, hi: 2, auto: '', style: 'c2' } };
+  let st = Object.assign({}, DEF), ans = {}, joined = [], members = {}, statuses = {}, tl = {}, ty = {}, codeOk = false, guests = {};
+  const ME = 'me';
+  const plain = s => String(s || '').replace(/\{([^|}]+)\|([^}]+)\}/g, '$1');
+  const gname = id => { const g = MG.GENRES.find(x => x.id === id); return g ? g.tname : ''; };
+  const curMap = kana => st.seed ? MG.build(st.genre, st.level, st.seed, { kana: kana }) : null;
+  const curQ = () => { const m = curMap('ruby'); return m ? m.qs[st.qi] : null; };
+  const presQ = (style, kana) => { const m = curMap(kana || 'ruby'); return m ? MG.present(m.qs[st.qi], style || 'auto', st.level, st.seed + '#' + st.qi) : null; };
+  const styleOf = n => (stuCfg[n] && stuCfg[n].style) || set.style || 'auto';
+  const kanaOf = () => set.kana === 'hira' ? 'hira' : 'ruby';
+  const mapKey = () => st.sid + '#' + st.mapNo + '#' + (kanaOf() === 'hira' ? 'h' : 'r');
+  const chosen = () => set.nameMode === 'roster' ? ROSTER[set.rosterGroup] : set.nameMode === 'guest' ? [] : NICKS;
+  const myN = () => set.nameMode === 'guest' ? 'ゲスト1' : (chosen().indexOf(members[ME]) >= 0 ? members[ME] : '');
+  const takenBy = () => Object.keys(members).filter(k => k !== ME).map(k => members[k]);
+  const LIVE = ['open', 'closed', 'reveal'];
+
+  function pub() {
+    const on = !!st.sid && st.phase !== 'wait';
+    const p = { v: 3, sid: st.sid, mode: on ? st.mode : set.mode, round: st.round, phase: st.phase, mapNo: st.mapNo, qi: st.qi, nq: 4, genre: st.genre, level: st.level,
+      mapKey: '', kana: kanaOf(), sound: set.sound, guideEvery: set.guideEvery, codeOn: set.codeOn, nameMode: set.nameMode === 'guest' ? 'guest' : set.nameMode === 'chara' ? 'chara' : 'roster',
+      roster: set.nameMode === 'roster' ? ROSTER[set.rosterGroup] : [], timeMin: on ? st.timeMin : set.timeMin, startedAt: st.startedAt,
+      genreMode: on ? st.genreMode : set.genreMode, genrePick: on ? st.genrePick : set.genre, hintOn: st.hintOn, q: null, rev: null, style: set.style };
+    if (on && st.mode === 'all' && st.seed && LIVE.indexOf(st.phase) >= 0) {
+      p.mapKey = mapKey(); p.q = MG.pubQ(presQ(set.style));
+      if (st.phase === 'reveal') p.rev = MG.revealOf(presQ(set.style, kanaOf()));
+    }
+    return p;
+  }
+  function joinMe() { const n = myN(); if (n && st.sid && st.phase !== 'end' && !joined.some(j => j.w === ME)) joined.push({ w: ME, n: n }); }
+  function reply() {
+    const p = pub();
+    const r = { state: p, now: Date.now(), nick: myN(), taken: takenBy(), joined: joined.some(j => j.w === ME), n: joined.length };
+    if (p.mode === 'all' && LIVE.indexOf(p.phase) >= 0 && p.q) {
+      const m = (ans[st.round] || []).find(a => a.e === ME); r.mine = m ? m.a : '';
+      const sy = m ? m.s : styleOf(myN());
+      r.q = MG.pubQ(presQ(sy)); if (p.phase === 'reveal') r.rev = MG.revealOf(presQ(sy, kanaOf()));
+    }
+    if (p.phase === 'end' && p.mode === 'all') { const t = tl[ME] || { marks: [] }; r.res = { total: t.marks.length, ok: t.marks.filter(x => x === 'o').length, marks: t.marks }; }
+    return r;
+  }
+  function newMap() {
+    let g = st.genreMode === 'one' ? st.genrePick : '';
+    if (GIDS.indexOf(g) < 0) { const c = GIDS.filter(x => x !== st.genre); g = c[Math.floor(Math.random() * c.length)]; }
+    st.mapNo++; st.genre = g; st.level = set.level; st.seed = st.sid + '-' + st.mapNo + '-' + Math.floor(Math.random() * 1e6).toString(36); st.qi = 0;
+    if (st.genres.indexOf(g) < 0) st.genres.push(g);
+  }
+  function openQ() { st.round++; st.phase = 'open'; st.openedAt = Date.now(); st.hintOn = false; }
+  function randAns(q) {
+    if (q.type === 'choice') return String(Math.floor(Math.random() * q.choices.length));
+    if (q.type === 'number') return String(Math.max(1, Math.floor(Math.random() * 20)));
+    if (q.type === 'combo') return Math.floor(Math.random() * 2) + ':' + Math.max(1, Math.floor(Math.random() * 20));
+    return q.parts.filter(p => p.opts).map(() => Math.floor(Math.random() * 2)).join(',');
+  }
+  function commit() {
+    if (st.committed === st.round) return;
+    if (!curQ()) return;
+    const list = ans[st.round] || [];
+    joined.forEach(j => {
+      const a = list.find(x => x.e === j.w); const q = presQ(a ? a.s : styleOf(j.n)); const ok = !!a && MG.judge(q, a.a);
+      const t = tl[j.w] = tl[j.w] || { marks: [] }; t.marks.push(a ? (ok ? 'o' : 'x') : '-');
+      if (!ok) { const w = a ? MG.whyOf(q, a.a) : '答えなし'; ty[w] = (ty[w] || 0) + 1; }
+    });
+    st.committed = st.round;
+  }
+  // にせの生徒
+  setInterval(() => {
+    if (st.mode === 'all' && st.phase === 'open') {
+      const list = ans[st.round] = ans[st.round] || [];
+      BOTS.forEach(n => { const q = presQ(styleOf(n)); if (joined.some(j => j.w === n) && !list.some(a => a.e === n) && Math.random() < 0.35) list.push({ e: n, n: n, s: styleOf(n), a: Math.random() < 0.5 ? MG.correctAns(q) : randAns(q) }); });
+    }
+    if (st.mode === 'solo' && st.phase === 'play') {
+      BOTS.forEach(n => {
+        const s = statuses[n]; if (!s || s.st === 'done') return;
+        if (Math.random() < 0.4) { s.n++; if (Math.random() < 0.65) s.ok++; if (s.n % 4 === 0) s.maps++; if (s.n % 5 === 0 && s.lv < 4) { s.lv++; s.hist.push(s.lv); } if (s.n >= 16) s.st = 'done'; }
+      });
+    }
+  }, 1500);
+
+  const API = {
+    studentHello(cid, code) {
+      if (set.codeOn && !codeOk) { if (code === set.code) codeOk = true; else return { needCode: true, wait: false, bad: /^\d{4}$/.test(code || '') }; }
+      return reply();
+    },
+    getState() { if (set.codeOn && !codeOk) return { needCode: true }; return reply(); },
+    getMap(cid, key) { const p = pub(); if (!p.mapKey || p.mapKey !== key) return { key: p.mapKey, svg: null }; return { key: p.mapKey, svg: curMap(kanaOf()).svg }; },
+    pickNick(cid, n) {
+      if (chosen().indexOf(n) < 0) return { ok: false, again: true, nick: myN(), taken: takenBy() };
+      if ((LIVE.indexOf(st.phase) >= 0 || st.phase === 'play') && myN()) return { ok: false, locked: true, nick: myN(), taken: takenBy() };
+      if (takenBy().indexOf(n) >= 0) return { ok: false, nick: myN(), taken: takenBy() };
+      members[ME] = n; joined = joined.filter(j => j.w !== ME);
+      if (st.sid && st.phase !== 'wait' && st.phase !== 'end') joinMe();
+      return { ok: true, nick: n, taken: takenBy(), joined: joined.some(j => j.w === ME), n: joined.length };
+    },
+    joinSession() {
+      if (!st.sid || ['lobby', 'open', 'closed', 'reveal', 'play'].indexOf(st.phase) < 0) return { ok: false, notActive: true };
+      if (!myN()) return { ok: false, needNick: true };
+      joinMe(); return { ok: true, joined: true, n: joined.length };
+    },
+    submitAnswer(cid, round, a, hint) {
+      const p = pub(); const sy = styleOf(myN()); const q = st.seed ? presQ(sy) : null;
+      if (p.phase !== 'open' || p.round !== round || !q || MG.parseAns(q, a) === null) return { ok: false, state: p, now: Date.now() };
+      if (!myN()) return { ok: false, needNick: true, state: p, now: Date.now() };
+      joinMe();
+      const list = ans[round] = ans[round] || [];
+      const had = list.find(x => x.e === ME);
+      if (had) return { ok: true, mine: had.a, state: p, now: Date.now() };
+      list.push({ e: ME, n: myN(), a: String(a), s: sy, h: hint ? 1 : 0 });
+      return { ok: true, mine: String(a), state: p, now: Date.now() };
+    },
+    getSoloCfg() {
+      if (st.mode !== 'solo' || st.phase !== 'play') return { ok: false, notPlay: true };
+      if (!myN()) return { ok: false, needNick: true };
+      const c = stuCfg[myN()] || {};
+      const lo = c.lo || 1, hi = Math.max(lo, c.hi || 6), lv0 = Math.max(lo, Math.min(hi, c.lv || set.level));
+      let gm = st.genreMode, gp = st.genrePick;
+      if (c.genre === 'mix' || c.genre === 'student') gm = c.genre; else if (c.genre) { gm = 'one'; gp = c.genre; }
+      return { ok: true, cfg: { sid: st.sid, lv0: lv0, lo: lo, hi: hi, auto: c.auto === 'off' ? false : c.auto === 'on' ? true : set.auto, upN: set.upN, downN: set.downN,
+        timeMin: st.timeMin, genreMode: gm, genre: gp, style: c.style || set.style || 'auto' } };
+    },
+    studentLog(cid, sid, items, status) {
+      if (!st.sid || st.sid !== sid) return { ok: false, gone: true };
+      joinMe();
+      (items || []).forEach(it => { if (!it.ok && it.why) ty[it.why] = (ty[it.why] || 0) + 1; });
+      if (status) statuses[ME] = Object.assign({}, status, { genres: (status.genres || []).map(gname) });
+      return { ok: true, play: st.phase === 'play', end: st.phase === 'end' };
+    },
+    teacherStatus() {
+      const p = pub(), on = !!st.sid && st.phase !== 'wait';
+      const out = { state: p, now: Date.now(), settings: JSON.parse(JSON.stringify(set)), url: 'https:' + '//script.google.com/macros/s/DEMO/exec' + (set.codeOn ? '?code=' + set.code : ''),
+        codeOn: set.codeOn, code: set.codeOn ? set.code : '', joined: on ? joined.map(j => j.n) : [], list: [], board: [], rows: [], types: [] };
+      if (on && st.mode === 'all' && LIVE.indexOf(st.phase) >= 0) out.list = (ans[st.round] || []).map(a => ({ name: a.n, a: a.a, label: MG.ansLabel(presQ(a.s), a.a) }));
+      if (on && st.mode === 'solo' && (st.phase === 'play' || st.phase === 'end')) {
+        out.board = joined.map(j => { const s = statuses[j.w] || {}; return { name: j.n, st: s.st || 'ready', n: s.n || 0, ok: s.ok || 0, maps: s.maps || 0, lv: s.lv || 0, lv0: s.lv0 || 0, hist: s.hist || [], genres: s.genres || [], left: s.left || 0 }; });
+      }
+      if (on && st.mode === 'all' && st.phase === 'end') out.rows = joined.map(j => { const t = tl[j.w] || { marks: [] }; return { name: j.n, ok: t.marks.filter(x => x === 'o').length, total: t.marks.length }; });
+      if (on) out.types = Object.keys(ty).sort((a, b) => ty[b] - ty[a]).slice(0, 8).map(k => ({ type: k, n: ty[k] }));
+      return out;
+    },
+    teacherMap() { if (!st.seed || st.mode !== 'all') return { key: '', svg: null }; return { key: mapKey(), svg: curMap(kanaOf()).svg }; },
+    teacherStart() {
+      codeOk = codeOk || !set.codeOn;
+      const mode = set.mode;
+      st = Object.assign({}, DEF, { round: st.round, phase: 'lobby', sid: 'demo-' + Date.now().toString(36), mode: mode, level: set.level,
+        genreMode: set.genreMode === 'student' && mode !== 'solo' ? 'mix' : set.genreMode, genrePick: set.genre, timeMin: set.timeMin, genres: [] });
+      ans = {}; joined = []; statuses = {}; tl = {}; ty = {};
+      BOTS.forEach(n => joined.push({ w: n, n: n }));
+      joinMe();
+      return pub();
+    },
+    teacherBegin() {
+      if (st.phase !== 'lobby') return pub();
+      st.startedAt = Date.now();
+      if (st.mode === 'solo') {
+        st.phase = 'play';
+        BOTS.forEach(n => { statuses[n] = { st: 'play', n: 0, ok: 0, maps: 0, lv: 2, lv0: 2, hist: [2], genres: ['公園'], left: 0 }; });
+        return pub();
+      }
+      newMap(); openQ(); return pub();
+    },
+    teacherClose() { if (st.phase === 'open') st.phase = 'closed'; return pub(); },
+    teacherReveal() { if (['open', 'closed'].indexOf(st.phase) < 0 || st.mode !== 'all') return pub(); st.phase = 'reveal'; commit(); return pub(); },
+    teacherNext(o) {
+      if (st.mode !== 'all' || st.phase !== 'reveal') return pub();
+      const d = o && (+o.d === 1 || +o.d === -1) ? +o.d : 0, nl = Math.max(1, Math.min(6, st.level + d));
+      if (d && nl !== st.level) { set.level = nl; newMap(); } else if (st.qi < 3) st.qi++; else newMap();
+      openQ(); return pub();
+    },
+    teacherHint() { if (st.phase === 'open' || st.phase === 'closed') st.hintOn = true; return pub(); },
+    teacherEnd() { if (!st.sid) return pub(); if (st.mode === 'all' && (st.phase === 'open' || st.phase === 'closed')) commit(); st.phase = 'end'; return pub(); },
+    teacherRestart() { st = Object.assign({}, DEF, { round: st.round }); return pub(); },
+    teacherSettings(o) {
+      ['mode', 'genreMode', 'genre', 'kana', 'qrUrl', 'style'].forEach(k => { if (typeof o[k] === 'string') set[k] = o[k]; });
+      ['sound', 'codeOn', 'auto', 'guideEvery'].forEach(k => { if (typeof o[k] === 'boolean') set[k] = o[k]; });
+      if (o.level !== undefined) set.level = Math.max(1, Math.min(6, +o.level || 4));
+      if (o.timeMin !== undefined) set.timeMin = Math.max(1, Math.min(60, +o.timeMin || 5));
+      if (o.upN !== undefined) set.upN = Math.max(1, Math.min(20, +o.upN || 3));
+      if (o.downN !== undefined) set.downN = Math.max(1, Math.min(20, +o.downN || 2));
+      if (o.nameMode && o.nameMode !== set.nameMode) { set.nameMode = o.nameMode; members = {}; }
+      if (typeof o.rosterGroup === 'string' && o.rosterGroup !== set.rosterGroup) { set.rosterGroup = o.rosterGroup; members = {}; }
+      return pub();
+    },
+    teacherRoster() { return { exists: true, mode: set.nameMode, current: set.rosterGroup, groups: Object.keys(ROSTER).map(g => ({ name: g, count: ROSTER[g].length })) }; },
+    teacherMakeRoster() { return API.teacherRoster(); },
+    teacherMembers() { const v = Object.keys(members).map(k => members[k]); return { names: chosen().filter(n => v.indexOf(n) >= 0), mode: set.nameMode }; },
+    teacherRelease(n) { Object.keys(members).forEach(k => { if (members[k] === n) delete members[k]; }); joined = joined.filter(j => j.n !== n); return API.teacherMembers(); },
+    teacherNewCode() { set.code = String(1000 + Math.floor(Math.random() * 9000)); codeOk = false; return set.code; },
+    teacherClearNames() { members = {}; joined = joined.filter(j => j.w !== ME); return true; },
+    getStudentTable(group) {
+      const names = set.nameMode === 'guest' ? ['ゲスト1', 'ゲスト2'] : (ROSTER[group] || ROSTER[set.rosterGroup] || []);
+      return { rows: names.map(n => { const s = stuCfg[n] || {}; return { name: n, style: s.style || '', genre: s.genre || '', lv: s.lv || 0, lo: s.lo || 0, hi: s.hi || 0, auto: s.auto || '' }; }), minL: 1, maxL: 6, auto: set.auto, style: set.style };
+    },
+    saveStudentTable(rows) { rows.forEach(r => { stuCfg[r.name] = { style: r.style, genre: r.genre, lv: r.lv, lo: r.lo, hi: r.hi, auto: r.auto }; }); return true; },
+    // おためしの帯だけで使う
+    soloMode() { set.mode = 'solo'; return API.teacherStart(); },
+    allMode() { set.mode = 'all'; return API.teacherStart(); }
+  };
+  return {
+    call: (fn, args) => { if (!API[fn]) throw new Error('no ' + fn); return API[fn].apply(null, args); }
+  };
+})();
+/* ===== 生徒の画面 ===== */
+const S = {
+  needCode: false, code: '', codeIn: '', codeBad: false, codeWait: false, codeBusy: false,
+  nick: '', taken: [], picking: false, state: null, joined: false, n: 0, joinTry: '', joinAt: 0, curSid: '',
+  myRound: -1, mine: '', sel: {}, num: '', sending: false, hintShow: false, res: null, soundRound: -1, q: null, rev: null,
+  map: { key: '', svg: null, busy: false, want: '' },
+  solo: null, soloBusy: false, soloMapC: { key: '', m: null }, flushing: false, flushAgain: false,
+  guide: { open: false, i: 0, sid: '' }, timer: null
+};
+const SOLO_KEY = 'chizuSolo1', GUIDE_KEY = 'chizuGuideSeen', CODE_KEY = 'chizuCode';
+if (/^\d{4}$/.test(RAW_CODE)) S.code = RAW_CODE;   // QRコードのアドレスについているコード
+
+/* ----- 使い方（スライド） ----- */
+function guideSlides() {
+  const st = S.state;
+  const solo = !!st && st.mode === 'solo';
+  return [
+    { t: 'はじめに', b: ['{地図|ちず}を {見|み}て、もんだいに こたえるよ。', '1まいの {地図|ちず}で、4もん あるよ。', '{先生|せんせい}が はじめるまで、まってね。'] },
+    { t: 'こたえかた', b: ['こたえを おしてから、「これで こたえる」を おしてね。', '{数字|すうじ}は、△▽で かえたり、{入|い}れたり できるよ。', '{文|ぶん}の あなうめは、ことばを えらんでね。'] },
+    { t: 'ヒント', b: ['「ヒントを {見|み}る」が あるときは、おすと {地図|ちず}に しるしが {出|で}るよ。', 'こたえあわせの あとは、{地図|ちず}に {答|こた}えの しるしが {出|で}るよ。'] },
+    solo
+      ? { t: '「ひとりずつ」', b: ['{自分|じぶん}の ペースで すすむよ。', 'こたえたら「つぎへ」を おしてね。', 'じかんに なったら おしまいだよ。まちがえても だいじょうぶ。'] }
+      : { t: '「みんなで」', b: ['みんなが こたえたら、{先生|せんせい}が こたえあわせを するよ。', 'こたえたら、つぎの もんだいを まってね。', 'まちがえても だいじょうぶ。'] }
+  ];
+}
+function renderGuide() {
+  $('guideOv').classList.toggle('hidden', !S.guide.open);
+  if (!S.guide.open) return;
+  const sl = guideSlides();
+  const i = Math.max(0, Math.min(S.guide.i, sl.length - 1)), x = sl[i];
+  setHtml('guideStep', R('つかいかた') + '　' + (i + 1) + ' / ' + sl.length);
+  setHtml('guideTitle', R(x.t));
+  setHtml('guideBody', '<ul>' + x.b.map(l => '<li>' + R(l) + '</li>').join('') + '</ul>');
+  setHtml('guideSkip', R('とばす'));
+  setHtml('guideNext', i < sl.length - 1 ? R('つぎへ') : R('とじる'));
+}
+function openGuide() { S.guide.open = true; S.guide.i = 0; renderGuide(); }
+function closeGuide() { S.guide.open = false; renderGuide(); }   // 答えている途中の問題は、そのまま残る
+/** 参加のあとに、はじめてのiPad（または先生が「毎回出す」にしたとき）だけ自動で出す */
+function maybeGuide(st) {
+  if (S.guide.open || !st || !S.nick) return;
+  const wait = st.phase === 'wait';
+  if (!wait && !S.joined) return;
+  const key = wait ? 'w' : st.sid;
+  if (S.guide.sid === key) return;
+  const was = S.guide.sid;
+  S.guide.sid = key;
+  if (!wait && was === 'w') return;
+  if (st.guideEvery || !lsGet(GUIDE_KEY)) { lsSet(GUIDE_KEY, '1'); openGuide(); }
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('#guideSkip')) { closeGuide(); return; }
+  if (e.target.closest('#guideNext')) { if (S.guide.i >= guideSlides().length - 1) closeGuide(); else { S.guide.i++; renderGuide(); } }
+});
+
+/* ----- 参加コード ----- */
+function renderCode() {
+  const v = S.codeIn || '';
+  setHtml('sCodeM', R('{先生|せんせい}の {画面|がめん}の 4けたの {数字|すうじ}を {入|い}れてね'));
+  setHtml('sCodeBoxes', [0, 1, 2, 3].map(i => H('div', 'codebox' + (i === v.length ? ' on' : ''), v[i] || '')).join(''));
+  setHtml('sCodeMsg', S.codeBusy ? R('たしかめているよ…') : S.codeWait ? R('まちがいが つづいたよ。すこし まってから もういちど {入|い}れてね')
+    : S.codeBad ? R('コードが ちがうよ。もういちど {入|い}れてね') : '');
+  if (!$('sKeys')._init) {
+    $('sKeys')._init = true;
+    $('sKeys').innerHTML = ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(k => '<button type="button" data-k="' + k + '">' + k + '</button>').join('') +
+      '<button type="button" class="fn" data-k="clear">けす</button><button type="button" data-k="0">0</button><button type="button" class="fn" data-k="back">もどす</button>';
+  }
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('#sKeys button'); if (!b || S.codeBusy) return;
+  const k = b.dataset.k;
+  S.codeBad = false; S.codeWait = false;
+  if (k === 'clear') S.codeIn = '';
+  else if (k === 'back') S.codeIn = (S.codeIn || '').slice(0, -1);
+  else if ((S.codeIn || '').length < 4) S.codeIn = (S.codeIn || '') + k;
+  renderCode();
+  if ((S.codeIn || '').length === 4) {
+    S.codeBusy = true; renderCode();
+    S.code = S.codeIn; S.codeIn = '';
+    await studentStart();
+    S.codeBusy = false;
+    if (S.needCode) renderCode();
+  }
+});
+
+/* ----- 状態のうけとり ----- */
+function applyStudent(r) {
+  if (r.needCode) {
+    S.needCode = true; S.codeBad = !!r.bad; S.codeWait = !!r.wait; S.code = '';
+    lsSet(CODE_KEY, null);
+    renderStudent();
+    return;
+  }
+  S.needCode = false;
+  if (typeof r.nick === 'string') S.nick = r.nick;
+  if (r.taken) S.taken = r.taken;
+  const st = r.state;
+  if (st.sid !== S.curSid) { S.curSid = st.sid; S.res = null; S.joined = false; }
+  if (st.round !== S.myRound) { S.myRound = st.round; S.mine = ''; S.sel = {}; S.num = ''; S.hintShow = false; }
+  if (typeof r.mine === 'string' && r.mine && !S.mine) S.mine = r.mine;
+  if (typeof r.joined === 'boolean') S.joined = r.joined;
+  if (typeof r.n === 'number') S.n = r.n;
+  if (r.res) S.res = r.res;
+  // みんなで：この生徒の答え方の形の問題（なければ全体の形）
+  S.q = r.q || st.q || null;
+  S.rev = r.rev || st.rev || null;
+  KANA_ONLY = st.kana === 'hira';
+  Snd.on = st.sound !== false;
+  S.state = st;
+  renderStudent();
+}
+
+/** 受付前に開いていた生徒・結果画面で待っていた生徒が、つぎの回に自動で入る */
+async function ensureJoined() {
+  const st = S.state;
+  if (!st || !S.nick || S.joined || S.needCode) return;
+  if (['lobby', 'open', 'closed', 'reveal', 'play'].indexOf(st.phase) < 0) return;
+  if (S.joinTry === st.sid && Date.now() - S.joinAt < 5000) return;
+  S.joinTry = st.sid; S.joinAt = Date.now();
+  try {
+    const r = await apiS('joinSession');
+    if (r && r.ok) { S.joined = true; S.n = r.n || S.n; }
+    else if (r && r.needCode) applyStudent({ needCode: true });
+  } catch (e) { /* つぎの更新でもう一度 */ }
+  renderStudent();
+}
+
+/** みんなで：地図が変わったら読みこむ */
+async function ensureMap() {
+  const st = S.state;
+  if (!st || st.mode !== 'all' || !st.mapKey || S.map.key === st.mapKey || S.map.busy) return;
+  S.map.busy = true;
+  try {
+    const r = await apiS('getMap', st.mapKey);
+    if (r && r.svg && r.key) { S.map.key = r.key; S.map.svg = r.svg; }
+  } catch (e) { setText('sNet', 'つながりにくいよ。すこし まってね'); }
+  S.map.busy = false;
+  renderStudent();
+}
+
+/* ----- 画面 ----- */
+const isGuest = () => !!(S.state && S.state.nameMode === 'guest');
+const isRoster = () => !!(S.state && S.state.nameMode === 'roster');
+const VIEWS = ['sCode', 'sPick', 'sIdle', 'sGenre', 'sPlay', 'sResult'];
+
+function renderStudent() {
+  const st = S.state;
+  renderGuide();
+  setHtml('sHelpBtn', R('つかいかた'));
+  if (S.needCode) { show1(VIEWS, 'sCode'); $('sNameBtn').classList.add('hidden'); $('sMode').classList.add('hidden'); setInfo(''); renderCode(); return; }
+  const locked = !!st && (['open', 'closed', 'reveal'].indexOf(st.phase) >= 0 || (st.mode === 'solo' && st.phase === 'play'));
+  if (locked && S.nick) S.picking = false;
+  const guest = isGuest();
+  setHtml('sNameBtn', S.nick ? R(S.nick) + (guest ? '' : ' ' + R('さん') + (locked ? '' : ' <small>' + R('かえる') + '</small>')) : '');
+  $('sNameBtn').classList.toggle('hidden', !S.nick);
+  $('sNameBtn').disabled = locked || guest;
+  $('sMode').classList.toggle('hidden', !st || st.phase === 'wait');
+  if (st) setHtml('sMode', R(MODE_LABEL[st.mode] || ''));
+  const pick = !guest && (S.picking || (st && !S.nick));
+  if (pick) { show1(VIEWS, 'sPick'); setInfo(''); renderNicks(); return; }
+  maybeGuide(st);
+  if (!st) { idle('つないでいるよ…'); return; }
+  if (st.phase === 'wait') { idle('{先生|せんせい}が はじめるまで\nまってね'); return; }
+  if (st.phase === 'lobby') { idle('もうすぐ はじまるよ\n' + (S.joined ? S.n + '{人|にん} はいっているよ' : 'はいっているよ…')); return; }
+  if (st.mode === 'all') {
+    if (st.phase === 'end') { renderResult(); return; }
+    if (S.q) { renderLive(st); return; }
+    idle('じゅんびしているよ…'); return;
+  }
+  // ひとりずつ
+  const s = curSolo();
+  if (st.phase === 'end' || (s && s.done)) { renderResult(); return; }
+  if (!s) { idle('じゅんびしているよ…'); return; }
+  if (!s.cur) {
+    if (soloLeft(s) <= 0) { soloFinish(s); renderResult(); return; }
+    renderGenrePick(); return;
+  }
+  renderSolo(s);
+}
+function idle(m) { show1(VIEWS, 'sIdle'); setInfo(''); setHtml('sIdleM', R(m).replace(/\n/g, '<br>')); }
+function setInfo(h) { setHtml('sInfo', h); }
+
+/* ----- みんなで ----- */
+function renderLive(st) {
+  show1(VIEWS, 'sPlay');
+  setInfo(R('{地図|ちず}') + ' ' + st.mapNo + ' ・ ' + R('もんだい') + ' ' + (st.qi + 1) + ' / ' + st.nq);
+  const mw = $('sMap');
+  const want = S.map.key === st.mapKey ? 'k:' + st.mapKey : '';
+  if (mw._key !== want) { mw._key = want; mw.innerHTML = mapSvg(want ? S.map.svg : null); mw._fit = 0; }
+  if (mw._fit !== mw.clientWidth + 'x' + mw.clientHeight) { mw._fit = mw.clientWidth + 'x' + mw.clientHeight; fitMap(mw); }
+  const q = S.q;
+  const rev = st.phase === 'reveal' ? S.rev : null;
+  const sent = !!S.mine;
+  const hintOn = !!q.hint && !rev && (S.hintShow || st.hintOn);
+  setOverlay(mw, hintOn ? (q.hint.ov || '') : '', rev && want ? rev.overlay : '');
+  let h = H('span', 'qno', R('もんだい ' + (st.qi + 1)));
+  h += qHtml(q, { f: R, sel: S.sel, mine: S.mine, rev: rev, lock: sent || st.phase !== 'open' || !!rev });
+  if (q.hint && !rev) {
+    if (hintOn) h += H('div', 'hintbox', R('ヒント：' + q.hint.text));
+    else if (!sent && st.phase === 'open') h += H('button', 'sub hintbtn', R('ヒントを {見|み}る'), 'type="button"');
+  }
+  if (rev) {
+    let ok = sent && judgeLocal(q, S.mine, rev.ans);
+    if (S.soundRound !== st.round) { S.soundRound = st.round; if (sent) Snd.play(ok); }
+    h += fbHtml(sent ? (ok ? 'ok' : 'ng') : 'nn', rev);
+  } else if (sent) h += H('div', 'wait', R('こたえたよ。みんなを まってね'));
+  else if (st.phase === 'closed') h += H('div', 'wait', R('しめきったよ。こたえあわせを まってね'));
+  else h += H('button', 'go', R('これで こたえる'), 'type="button" disabled');
+  renderPanel($('sPanel'), h, S.num);
+  updateGo();
+}
+/** 答えあわせのときの○・△（文字でも出す） */
+function fbHtml(kind, rev) {
+  let h = '<div class="fb ' + kind + '">';
+  if (kind === 'ok') h += H('div', 'head', '○ ' + R('せいかい！'));
+  else if (kind === 'ng') h += H('div', 'head', '△ ' + R('おしい！'));
+  if (kind !== 'ok') h += H('div', 'ans', R('{答|こた}えは「' + rev.ansText + '」だよ。'));
+  h += H('div', '', R(rev.explain)) + '</div>';
+  return h;
+}
+function judgeLocal(q, mine, right) {
+  if (q.type === 'number') return toNum(mine) === toNum(right);
+  return String(mine) === String(right);
+}
+/** パネルを書きかえる（数を入れる欄の中身は、書きかえても残す） */
+function renderPanel(panel, h, num) {
+  const before = panel._h;
+  setHtml(panel, h);
+  const inp = panel.querySelector('.numIn');
+  if (inp && document.activeElement !== inp && inp.value !== String(num || '')) inp.value = num || '';
+  if (before !== h) {
+    const fb = panel.querySelector('.fb,.nextbtn');
+    if (fb && fb.scrollIntoView) setTimeout(() => { try { fb.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) { /* なにもしない */ } }, 60);
+  }
+}
+function curInput() {
+  const s = curSolo();
+  if (S.state && S.state.mode === 'solo' && s && s.cur) return { q: soloQ(s), sel: s.cur.sel, num: s.cur.num, live: !s.cur.fb };
+  const st = S.state;
+  return { q: S.q, sel: S.sel, num: S.num, live: !!st && st.phase === 'open' && !S.mine && !S.sending };
+}
+function updateGo() {
+  const go = document.querySelector('#sPanel .go:not(.nextbtn)'); if (!go) return;
+  const c = curInput(); if (!c.q) return;
+  go.disabled = !c.live || !selToAns(c.q, c.sel, c.num);
+}
+
+/* ----- ひとりずつ ----- */
+function curSolo() { return S.solo && S.state && S.solo.sid === S.state.sid ? S.solo : null; }
+function soloSave() { try { if (S.solo) lsSet(SOLO_KEY, JSON.stringify(S.solo)); } catch (e) { /* 保存できなくても続ける */ } }
+function soloLoad(sid) {
+  try { const o = JSON.parse(lsGet(SOLO_KEY) || 'null'); if (o && o.sid === sid && o.nick === S.nick && o.cfg) return o; } catch (e) { /* 新しく始める */ }
+  return null;
+}
+function soloLeft(s) { return s.endAt - Date.now(); }
+function soloMap(s) {
+  const c = s.cur; if (!c) return null;
+  const key = c.seed + '|' + (KANA_ONLY ? 'h' : 'r');
+  if (S.soloMapC.key !== key) { S.soloMapC = { key: key, m: MG.build(c.genre, c.level, c.seed, { kana: KANA_ONLY ? 'hira' : 'ruby' }) }; }
+  return S.soloMapC.m;
+}
+/** いまの問題（この生徒の答え方の形。同じたねなら同じ選択肢） */
+function soloQ(s) {
+  const m = soloMap(s); if (!m) return null;
+  const c = s.cur, key = S.soloMapC.key + '#' + c.qi + '#' + (s.cfg.style || 'auto');
+  if (S.soloPQ && S.soloPQ.key === key) return S.soloPQ.q;
+  const q = MG.present(m.qs[c.qi], s.cfg.style || 'auto', c.level, c.seed + '#' + c.qi);
+  S.soloPQ = { key: key, q: q };
+  return q;
+}
+function soloInit(cfg) {
+  const now = Date.now();
+  const s = { sid: cfg.sid, nick: S.nick, cfg: cfg, lv: cfg.lv0, lv0: cfg.lv0, upRun: 0, dnRun: 0, n: 0, ok: 0, maps: 0, hist: [cfg.lv0], types: {}, marks: [],
+    seq: 0, outbox: [], startAt: now, endAt: now + cfg.timeMin * 60000, genres: [], last: '', cur: null, done: false };
+  if (cfg.genreMode !== 'student') soloNewMap(s, '');
+  return s;
+}
+function soloNewMap(s, g) {
+  const ids = MG.GENRES.map(x => x.id);
+  if (!g) g = s.cfg.genreMode === 'one' && ids.indexOf(s.cfg.genre) >= 0 ? s.cfg.genre : '';
+  if (!g || g === 'any') { const c = ids.filter(x => x !== s.last); g = c[Math.floor(Math.random() * c.length)]; }
+  s.maps++;
+  s.last = g;
+  if (s.genres.indexOf(g) < 0) s.genres.push(g);
+  s.cur = { genre: g, level: s.lv, seed: s.sid + '-' + CID.slice(-5) + '-' + s.maps + '-' + Math.floor(Math.random() * 1e6).toString(36), mapNo: s.maps, qi: 0,
+    sel: {}, num: '', fb: null, hint: false, start: Date.now() };
+  if (!soloMap(s)) { s.cur = null; s.maps--; }
+}
+function soloFinish(s) { if (s.done) return; s.done = true; s.cur = null; soloSave(); soloFlush(); }
+function soloStatus() {
+  const s = S.solo;
+  return { st: s.done ? 'done' : 'play', n: s.n, ok: s.ok, maps: s.maps, lv: s.lv, lv0: s.lv0, hist: s.hist.slice(-80), types: s.types, genres: s.genres, left: Math.max(0, soloLeft(s)) };
+}
+async function ensureSolo() {
+  const st = S.state;
+  if (!st || st.mode !== 'solo' || st.phase !== 'play' || !S.nick || S.needCode || curSolo() || S.soloBusy) return;
+  S.soloBusy = true;
+  try {
+    const saved = soloLoad(st.sid);
+    if (saved) S.solo = saved;
+    else {
+      const r = await apiS('getSoloCfg');
+      if (r && r.ok) { S.solo = soloInit(r.cfg); soloSave(); soloFlush(); }
+      else if (r && r.needCode) applyStudent({ needCode: true });
+    }
+  } catch (e) { setText('sNet', 'つながりにくいよ。すこし まってね'); }
+  S.soloBusy = false;
+  renderStudent();
+}
+/** 記録を送る。送れなかった記録は localStorage にたまっていて、つながったときに送りなおす */
+async function soloFlush() {
+  const s = S.solo;
+  if (!s || S.needCode) return;
+  if (S.flushing) { S.flushAgain = true; return; }
+  S.flushing = true;
+  try {
+    for (let guard = 0; guard < 12; guard++) {
+      S.flushAgain = false;
+      const items = s.outbox.slice(0, 50);
+      const r = await apiS('studentLog', s.sid, items, soloStatus());
+      if (!r) break;
+      if (r.needCode) { applyStudent({ needCode: true }); break; }
+      if (r.gone) { s.outbox = []; soloSave(); break; }
+      if (!r.ok) break;
+      s.outbox.splice(0, items.length);
+      soloSave();
+      if (!s.outbox.length && !S.flushAgain) break;
+    }
+  } catch (e) { /* つながったときに送りなおす */ }
+  S.flushing = false;
+}
+function soloAnswer(ans) {
+  const s = S.solo; if (!s || !s.cur || s.cur.fb) return;
+  const q = soloQ(s); if (!q) return;
+  const ok = MG.judge(q, ans);
+  const why = ok ? '' : MG.whyOf(q, ans);
+  s.n++; if (ok) s.ok++;
+  s.marks.push(ok ? 'o' : 'x');
+  s.seq++;
+  s.outbox.push({ seq: s.seq, ts: Date.now(), map: s.cur.mapNo, no: s.cur.qi + 1, genre: s.cur.genre, level: s.cur.level, style: q.style, kind: MG.KIND[q.kind] || q.kind,
+    text: MG.plain(q.text).slice(0, 80), given: MG.ansLabel(q, ans), right: MG.ansLabel(q, MG.correctAns(q)), ok: ok, why: why,
+    sec: Math.round((Date.now() - s.cur.start) / 100) / 10, hint: !!s.cur.hint, seed: s.cur.seed });
+  if (why) s.types[why] = (s.types[why] || 0) + 1;
+  if (s.cfg.auto) {   // レベルの自動上下（つぎの地図から。生徒の画面には出さない）
+    if (ok) { s.upRun++; s.dnRun = 0; if (s.upRun >= s.cfg.upN) { s.upRun = 0; if (s.lv < s.cfg.hi) { s.lv++; s.hist.push(s.lv); } } }
+    else { s.dnRun++; s.upRun = 0; if (s.dnRun >= s.cfg.downN) { s.dnRun = 0; if (s.lv > s.cfg.lo) { s.lv--; s.hist.push(s.lv); } } }
+  }
+  s.cur.fb = { ok: ok, given: String(ans) };
+  soloSave();
+  Snd.play(ok);
+  renderStudent();
+  soloFlush();
+}
+function soloNext() {
+  const s = S.solo; if (!s || !s.cur || !s.cur.fb) return;
+  if (soloLeft(s) <= 0) { soloFinish(s); renderStudent(); return; }
+  if (s.cur.qi < 3) { s.cur.qi++; s.cur.sel = {}; s.cur.num = ''; s.cur.fb = null; s.cur.hint = false; s.cur.start = Date.now(); }
+  else if (s.cfg.genreMode === 'student') s.cur = null;
+  else soloNewMap(s, '');
+  soloSave();
+  renderStudent();
+  soloFlush();
+}
+function renderGenrePick() {
+  show1(VIEWS, 'sGenre');
+  soloInfo();
+  setHtml('sGenreM', R('つぎの {地図|ちず}を えらんでね'));
+  let h = MG.GENRES.map(g => H('button', 'gbtn', R(g.name) + '<small>' + R(g.sub) + '</small>', 'type="button" data-g="' + g.id + '"')).join('');
+  h += H('button', 'gbtn any', 'おまかせ<small>' + R('どれが {出|で}るかな') + '</small>', 'type="button" data-g="any"');
+  setHtml('sGenres', h);
+}
+function soloInfo() {
+  const s = curSolo(); if (!s) { setInfo(''); return; }
+  const left = soloLeft(s);
+  setInfo(left > 0 ? R('のこり') + ' ' + Math.ceil(left / 60000) + '分' : R('じかんに なったよ'));
+}
+function renderSolo(s) {
+  show1(VIEWS, 'sPlay');
+  soloInfo();
+  const m = soloMap(s);
+  const mw = $('sMap');
+  const key = S.soloMapC.key;
+  if (mw._key !== 's:' + key) { mw._key = 's:' + key; mw.innerHTML = mapSvg(m ? m.svg : null); mw._fit = 0; }
+  if (mw._fit !== mw.clientWidth + 'x' + mw.clientHeight) { mw._fit = mw.clientWidth + 'x' + mw.clientHeight; fitMap(mw); }
+  const q = soloQ(s); if (!q) return;
+  const c = s.cur, fb = c.fb;
+  const rev = fb ? MG.revealOf(q) : null;
+  setOverlay(mw, c.hint && !fb && q.hint ? (q.hint.ov || '') : '', fb ? q.overlay : '');
+  let h = H('span', 'qno', R('もんだい ' + (c.qi + 1) + ' / 4'));
+  h += qHtml(MG.pubQ(q), { f: R, sel: c.sel, mine: fb ? fb.given : undefined, rev: rev, lock: !!fb });
+  if (q.hint && !fb) {
+    if (c.hint) h += H('div', 'hintbox', R('ヒント：' + q.hint.text));
+    else h += H('button', 'sub hintbtn', R('ヒントを {見|み}る'), 'type="button"');
+  }
+  if (fb) {
+    h += fbHtml(fb.ok ? 'ok' : 'ng', rev);
+    const end = soloLeft(s) <= 0;
+    h += H('button', 'go nextbtn', R(end ? 'おわる' : c.qi < 3 ? 'つぎへ' : 'つぎの {地図|ちず}へ'), 'type="button"');
+  } else h += H('button', 'go', R('これで こたえる'), 'type="button" disabled');
+  renderPanel($('sPanel'), h, c.num);
+  updateGo();
+}
+
+/* ----- 結果 ----- */
+function renderResult() {
+  show1(VIEWS, 'sResult');
+  const st = S.state;
+  let r = null;
+  const s = curSolo();
+  if (st.mode === 'solo' && s) r = { ok: s.ok, n: s.n, marks: s.marks };
+  else if (S.res) r = { ok: S.res.ok, n: S.res.total, marks: S.res.marks };
+  setInfo(st.mode === 'solo' && s ? R('おしまい') : '');
+  let h = H('div', 'big', R('おしまい！') + '<br>' + R('おつかれさま'));
+  if (r && r.n) {
+    h += H('div', 'score', R('{正解|せいかい}') + ' ' + r.ok + ' / ' + r.n);
+    h += H('div', 'marks', r.marks.map((m, i) => H('div', 'mk ' + (m === 'o' ? 'o' : 'x'), (m === 'o' ? '○' : m === 'x' ? '×' : 'ー') + '<small>' + (i + 1) + '</small>')).join(''));
+  }
+  h += H('div', 'wait2', R(st.phase === 'play' ? 'ほかの みんなを まっていてね' : '{先生|せんせい}が つぎの {回|かい}を はじめるまで まっていてね'));
+  setHtml('sResult', h);
+}
+
+/* ----- 名前の選択 ----- */
+function renderNicks() {
+  const roster = isRoster();
+  setHtml('sPickTitle', roster ? R('{自分|じぶん}の {名前|なまえ}を えらんでね') : R('キャラを えらんでね'));
+  $('sNicks').classList.toggle('roster', roster);
+  const list = roster ? S.state.roster : NICKS;
+  setHtml('sNicks', list.map(n => {
+    const taken = S.taken.indexOf(n) >= 0 && n !== S.nick;
+    const busy = taken ? '<small>' + R('えらばれているよ') + '</small>' : '';
+    const attr = 'type="button" data-n="' + esc(n) + '"' + (taken ? ' disabled' : '');
+    if (roster) return H('button', 'nick' + (n === S.nick ? ' on' : ''), H('span', '', R(n)) + busy, attr);
+    const sp = n.indexOf(' ');
+    return H('button', 'nick' + (n === S.nick ? ' on' : ''), H('span', 'emo', n.slice(0, sp)) + H('span', '', esc(n.slice(sp + 1))) + busy, attr);
+  }).join(''));
+  setHtml('sPickBack', R('もどる'));
+  $('sPickBack').classList.toggle('hidden', !S.nick);
+}
+function setPickMsg(t) { setHtml('sPickMsg', t ? R(t) : ''); }
+async function pickNick(n) {
+  $('sNicks').querySelectorAll('button').forEach(x => { x.disabled = true; });
+  setPickMsg('');
+  try {
+    const r = await apiS('pickNick', n);
+    S.taken = r.taken || S.taken;
+    if (r.ok) { S.nick = r.nick; S.picking = false; if (typeof r.joined === 'boolean') S.joined = r.joined; if (typeof r.n === 'number') S.n = r.n; }
+    else if (r.locked) { S.nick = r.nick; S.picking = false; }
+    else if (r.needCode) { applyStudent({ needCode: true }); return; }
+    else if (r.again) setPickMsg('もういちど えらんでね');
+    else setPickMsg(isRoster() ? 'ほかの iPadで えらばれているよ。{先生|せんせい}に おしえてね' : 'ほかの ひとが つかっているよ。べつの キャラを えらんでね');
+  } catch (err) { setPickMsg('うまく いかなかったよ。もういちど おしてね'); }
+  $('sNicks')._h = '';
+  renderStudent();
+  await ensureJoined();
+  await ensureSolo();
+}
+
+/* ----- 通信 ----- */
+function studentDelay() {
+  const st = S.state;
+  if (!st) return 3000;
+  if (st.mode === 'solo' && st.phase === 'play') return 8000;
+  if (st.phase === 'wait') return 5000;
+  if (st.phase === 'end') return 6000;
+  return 3000;
+}
+async function studentStart() {
+  clearTimeout(S.timer);
+  try {
+    const r = await apiS('studentHello', S.code || lsGet(CODE_KEY) || '');
+    if (r.needCode) { applyStudent(r); setText('sNet', ''); return; }
+    if (S.code) lsSet(CODE_KEY, S.code);
+    applyStudent(r);
+    setText('sNet', '');
+    await ensureJoined();
+    await ensureSolo();
+    await ensureMap();
+  } catch (e) { setText('sNet', 'つながりにくいよ。すこし まってね'); }
+  S.timer = setTimeout(studentPoll, 3000);
+}
+async function studentPoll() {
+  if (active !== 'student') return;
+  if (!S.sending) {
+    try {
+      const r = await apiS('getState');
+      setText('sNet', '');
+      applyStudent(r);
+      if (!S.needCode) {
+        await ensureJoined();
+        await ensureSolo();
+        await ensureMap();
+        if (curSolo() && S.state.mode === 'solo') await soloFlush();
+      }
+    } catch (e) { setText('sNet', 'つながりにくいよ。すこし まってね'); }
+  }
+  if (active === 'student') S.timer = setTimeout(studentPoll, studentDelay() * (0.85 + Math.random() * 0.3));
+}
+
+/* ----- 操作 ----- */
+async function sendLive() {
+  const st = S.state; if (!st || !S.q || S.mine || S.sending || st.phase !== 'open') return;
+  const a = selToAns(S.q, S.sel, S.num);
+  if (!a) return;
+  S.sending = true; renderStudent();
+  try {
+    const r = await apiS('submitAnswer', st.round, a, S.hintShow || st.hintOn);
+    S.sending = false;
+    if (r.needNick) S.nick = '';
+    else if (!r.ok) setText('sNet', 'しめきったあとだったよ');
+    if (r.ok) S.mine = r.mine;
+    applyStudent(r);
+  } catch (err) {
+    S.sending = false;
+    setText('sNet', 'おくれなかったよ。もういちど おしてね');
+    renderStudent();
+  }
+}
+document.addEventListener('click', e => {
+  if (active !== 'student') return;
+  const t = e.target;
+  let b;
+  if (t.closest('#sHelpBtn')) { openGuide(); return; }
+  if ((b = t.closest('#sGenres [data-g]'))) {
+    const s = curSolo(); if (!s || s.cur || s.done) return;
+    soloNewMap(s, b.dataset.g); soloSave(); renderStudent(); return;
+  }
+  if (t.closest('#sNameBtn')) {
+    if (isGuest() || $('sNameBtn').disabled) return;
+    S.picking = true; setPickMsg(''); renderStudent(); return;
+  }
+  if (t.closest('#sPickBack')) { S.picking = false; renderStudent(); return; }
+  if ((b = t.closest('#sNicks button.nick'))) { if (!b.disabled) pickNick(b.dataset.n); return; }
+  const panel = t.closest('#sPanel'); if (!panel) return;
+  const solo = S.state && S.state.mode === 'solo';
+  const s = curSolo();
+  if (t.closest('.hintbtn')) {
+    if (solo && s && s.cur) { s.cur.hint = true; soloSave(); } else S.hintShow = true;
+    renderStudent(); return;
+  }
+  if (t.closest('.nextbtn')) { soloNext(); return; }
+  if ((b = t.closest('.step'))) {
+    const v = stepNum(panel, +b.dataset.d);
+    if (solo && s && s.cur) s.cur.num = v; else S.num = v;
+    updateGo(); return;
+  }
+  if (t.closest('.go:not(.nextbtn)')) {
+    if (solo && s && s.cur) { const q = soloQ(s); const a = selToAns(q, s.cur.sel, s.cur.num); if (a) soloAnswer(a); }
+    else sendLive();
+    return;
+  }
+  const c = curInput();
+  if (!c.q || !c.live) return;
+  if (applyTap(c.q, c.sel, t)) { if (solo && s) soloSave(); renderStudent(); }
+});
+document.addEventListener('input', e => {
+  if (!e.target.classList || !e.target.classList.contains('numIn') || active !== 'student') return;
+  const v = e.target.value.replace(/[^0-9０-９]/g, '').slice(0, 4);
+  if (v !== e.target.value) e.target.value = v;
+  const s = curSolo();
+  if (S.state && S.state.mode === 'solo' && s && s.cur) { s.cur.num = v; soloSave(); } else S.num = v;
+  updateGo();
+});
+
+/* ----- 時間（ひとりずつの のこり時間） ----- */
+setInterval(() => {
+  if (active !== 'student') return;
+  const s = curSolo();
+  if (s && !s.done && S.state && S.state.phase === 'play') {
+    soloInfo();
+    if (!s.cur && soloLeft(s) <= 0) { soloFinish(s); renderStudent(); }
+  }
+}, 1000);
+/* ===== 先生の画面 ===== */
+const T = { last: null, timer: null, busy: false, footKey: '', bigQr: false, qrState: 'idle', qrCache: { url: '', svg: '' },
+  map: { key: '', svg: null, busy: false }, showCnt: false, cntRound: -1, rosterStale: true, levelDone: false };
+const PHASE_TEXT = { wait: '受付の前', lobby: '参加を受け付けています', open: '答えを受け付けています', closed: 'しめきりました', reveal: '答え合わせ', play: 'ひとりずつ とりくみ中', end: 'おわり' };
+const GENRE_MODE_TEXT = { mix: 'おまかせ', one: '1つ', student: '生徒が選ぶ' };
+const STYLE_TEXT = { auto: 'レベルにあわせる', c2: '2択', c4: '4択', num: '数を入れる' };
+/** ジャンルのボタン（おまかせ・5つのジャンル・生徒が選ぶ）の値 */
+function genreVal(se) { return se.genreMode === 'one' ? se.genre : se.genreMode; }
+function gName(id) { const g = MG.GENRES.find(x => x.id === id); return g ? g.tname : ''; }
+
+const HELP_T = '' +
+  '<h3>はじめる前に</h3><ol>' +
+  '<li>はじめに一度だけ、エディタで setup を実行して許可します。「名簿」「生徒設定」「記録」「まとめ」のタブができます。</li>' +
+  '<li>名簿を使うときは、「名簿」タブの1行めに名簿の名前、その下に生徒の名前を書きます（実名でなく、ニックネームや番号でも構いません。名前以外の情報は入れないでください）。</li>' +
+  '<li>地図と問題は、アプリが自動で作ります。1まいの地図で4問です。スプレッドシートに問題を書く必要はありません。</li></ol>' +
+  '<h3>授業の流れ（受付から記録まで）</h3><ol>' +
+  '<li>「1. 進め方」（みんなで／ひとりずつ）、「2. ジャンル」（おまかせ／5つのジャンルのどれか／生徒が選ぶ）、「3. レベル」、「4. 答え方」を選びます。</li>' +
+  '<li>「5. 生徒の呼び方」（名簿／キャラ／名前なし）と「6. 参加コード」（あり／なし。はじめは「なし」）を選びます。</li>' +
+  '<li>「この設定で受付を始める」を押すと、QRコードが出ます。「大きく表示」で、教室の大きな画面に映すと読み取りやすくなります。上の「QRコード」ボタン（問題が出ているときは下の「QRコード」ボタン）で、受付の前やとちゅうでも、いつでも大きく出せます。</li>' +
+  '<li>「この回をはじめる」を押します。<br>みんなで：全員に同じ地図の1問めが出ます。答えた人数を見て「しめきる」→「答え合わせ」→「つぎの問題へ」。4問めのあとは「つぎの地図へ」か「この回を終わる」を押します。答え合わせでは、先生の画面と生徒の画面の地図に、解説の線や丸が出ます。答え合わせのあとに「レベル○に上げる」「レベル○に下げる」を押すと、つぎの問題から、そのレベルの新しい地図になります（いまの地図の残りの問題はとばします）。レベル1〜3では「ヒントを出す」で、ヒントを全員の画面に出せます。<br>ひとりずつ：生徒が自分のペースで進みます。決めた時間（はじめは5分）になると、答えている問題が終わったところで結果になります。一覧で進み具合とレベルを見て、終わったら「この回を終わる」を押します。</li>' +
+  '<li>終わったあと「同じ設定でもう一度 受付を始める」を押すと、結果の画面で待っていた生徒は自動で次の回に入ります。</li>' +
+  '<li>記録は、スプレッドシートの「記録」タブ（1問・1回答ごと）と「まとめ」タブ（1回・1人ごと）で見ます。</li></ol>' +
+  '<h3>レベル</h3><ul>' +
+  '<li>レベルは1〜6です。レベル1・2は、道のない絵で「真ん中から見た方位」だけを答えます（ジャンルに関係なく同じ）。レベル1は○のまわりの形、レベル2は家のまわりのしせつで、レベル2の4問めは「しせつから見て、家はどの方位？」です。レベル3は、地図がせまく、地図のふちに東西南北が書いてあります。レベル1〜3では、生徒の画面に「ヒントを見る」ボタンが出ます（ヒントは答えそのものは見せません）。</li>' +
+  '<li>「おまかせ」で地図ごとにジャンルが変わっても、同じレベルならむずかしさがそろうように、ジャンルごとに問題の条件を変えています。くわしくは、受付の前の画面の「レベルごとの内容」を見てください。</li>' +
+  '<li>ひとりずつでは、つづけて○問正解で1つ上がり、つづけて○問まちがえると1つ下がります（つぎの地図から）。生徒の画面には、レベルの上下は出ません。生徒ごとのジャンル、開始・最低・最高レベル、自動上下は「生徒ごとの設定」で変えられます。</li></ul>' +
+  '<h3>答え方</h3><ul>' +
+  '<li>「レベルにあわせる」（はじめの設定）は、レベル1〜3はすべて4択、レベル4〜6は4択と数を入れる問題です。2択・4択・数を入れるも選べます。</li>' +
+  '<li>「生徒ごとの設定」の「答え方」で、生徒ごとに変えられます。みんなでのときも、地図と問題は全員同じで、その生徒の画面だけ答え方が変わります。先生の画面には、全体の答え方の形で出し、人数は答えのことばでまとめて数えます。</li></ul>' +
+  '<h3>記録</h3><ul>' +
+  '<li>「記録」タブには、地図の番号、ジャンル、レベル、問題の種類、答え、正解、正誤、まちがいの型（例：方位（反対の方位）、右・左（左右の逆））、秒数、ヒントを使ったかが入ります。</li>' +
+  '<li>「地図のたね」は、同じ地図をあとで作りなおすための番号です。</li></ul>' +
+  '<h3>生徒の画面の「つかいかた」</h3><ul>' +
+  '<li>参加のあとに、使い方の説明（4まい）が出ます。はじめて使うiPadでは自動で出ます。毎回出したいときは、「くわしい設定」で「毎回出す」にします。</li>' +
+  '<li>生徒の画面の「つかいかた」ボタンで、いつでも開けます。閉じると元の画面にもどり、答えている途中の問題はそのまま残ります。</li></ul>' +
+  '<h3>こまったとき</h3><ul>' +
+  '<li>「〜を呼び出す権限がありません」と出たとき：エディタで setup を実行して許可し、「デプロイを管理」→ 鉛筆 →「新バージョン」でデプロイしてください。</li>' +
+  '<li>名前を間違えて選んだ：「くわしい設定」の「選ばれている名前」を2回押すと、その人だけ選びなおしになります。</li>' +
+  '<li>QRコードが出ないとき：画面のアドレスを生徒に伝えてください（受付は始められます）。</li></ul>';
+
+/* ----- QRコード ----- */
+function loadQrLib() {
+  if (T.qrState === 'loading' || T.qrState === 'fail' || typeof qrcode === 'function') return;
+  T.qrState = 'loading';
+  const s = document.createElement('script');
+  s.src = QR_LIB;
+  s.onload = function () { T.qrState = 'ok'; if (T.last) renderTeacher(T.last); };
+  s.onerror = function () { T.qrState = 'fail'; if (T.last) renderTeacher(T.last); };
+  document.head.appendChild(s);
+}
+function qrSvg(url) {
+  if (!url) return '';
+  if (T.qrCache.url === url && T.qrCache.svg) return T.qrCache.svg;
+  if (typeof qrcode !== 'function') { loadQrLib(); return ''; }
+  try {
+    const q = qrcode(0, 'M'); q.addData(url); q.make();
+    const n = q.getModuleCount(), m = 4, size = n + m * 2;
+    let d = '';
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += 'M' + (c + m) + ' ' + (r + m) + 'h1v1h-1z';
+    const svg = '<svg xmlns="' + SVG_NS + '" viewBox="0 0 ' + size + ' ' + size + '" shape-rendering="crispEdges" role="img" aria-label="参加用のQRコード"><rect width="' + size + '" height="' + size + '" fill="#fff"/><path d="' + d + '" fill="#000"/></svg>';
+    T.qrCache = { url: url, svg: svg };
+    return svg;
+  } catch (e) { return ''; }
+}
+function qrBlock(r) {
+  const svg = qrSvg(r.url);
+  if (svg) return svg;
+  if (!r.url) return H('div', 'note', 'このアプリのアドレスが取れませんでした。デプロイしたURLを、生徒に伝えてください。');
+  return H('div', 'note', T.qrState === 'fail' ? 'QRコードを読みこめませんでした。下のアドレスを生徒に伝えてください。' : 'QRコードを作っています…');
+}
+
+/* ----- 表示 ----- */
+function renderTeacher(r) {
+  T.last = r;
+  const st = r.state, se = r.settings, phase = st.phase;
+  const on = phase !== 'wait';
+  const mode = on ? st.mode : se.mode;
+  const lvTxt = mode === 'solo' ? '生徒ごと（はじめは ' + se.level + '）' : (on ? st.level : se.level);
+  const gm = on ? st.genreMode : se.genreMode;
+  $('tInfo').textContent = MODE_LABEL[mode] + '　ジャンル：' + (gm === 'one' ? gName(on ? st.genrePick : se.genre) : (GENRE_MODE_TEXT[gm] || '')) +
+    '　レベル：' + lvTxt + '　答え方：' + (STYLE_TEXT[se.style] || '') + '　' + PHASE_TEXT[phase] + (on && st.sid ? '　回 ' + st.sid : '');
+  const codeOn = !!(r.codeOn && r.code);
+  setHtml('tCode', codeOn ? '参加コード <b>' + r.code + '</b>' : '');
+  $('tCode').classList.toggle('hidden', !codeOn || !on);
+  const vLive = mode === 'all' && !!st.q;
+  $('teacher').classList.toggle('live', vLive);   // 問題が出ているあいだは、上の帯を出さない（大きな画面に映すため）
+  $('tBody').style.padding = vLive ? '0' : '';
+  const vBoard = phase === 'play' || phase === 'end';
+  $('tvStart').classList.toggle('hidden', phase !== 'wait');
+  $('tvLobby').classList.toggle('hidden', phase !== 'lobby');
+  $('tvLive').classList.toggle('hidden', !vLive || vBoard);
+  $('tvBoard').classList.toggle('hidden', !vBoard);
+  if (phase === 'wait') syncStart(r);
+  if (phase === 'lobby') setHtml('tvLobby', lobbyHtml(r));
+  // 大きなQRコード（受付の前・とちゅうでも出せる）
+  $('bigQr').classList.toggle('hidden', !T.bigQr);
+  setHtml('bigQr', T.bigQr ? bigQrHtml(r) : '');
+  if (vLive && !vBoard) renderTLive(r);
+  if (vBoard) setHtml('tvBoard', boardHtml(r));
+  if (!$('setOv').classList.contains('hidden')) syncSettings(r);
+  renderFoot(r);
+}
+
+/* 受付の前 */
+function syncStart(r) {
+  const se = r.settings;
+  markSeg('segMode', se.mode);
+  markSeg('segLevel', se.level);
+  markSeg('segStyle', se.style || 'auto');
+  markSeg('segCode', se.codeOn ? '1' : '0');
+  markSeg('segAuto', se.auto ? '1' : '0');
+  setNum('nbTime', se.timeMin); setNum('nbUp', se.upN); setNum('nbDown', se.downN);
+  const solo = se.mode === 'solo';
+  $('soloBox').classList.toggle('hidden', !solo);
+  if (!$('segGenre')._init) {
+    $('segGenre')._init = true;
+    $('segGenre').innerHTML = '<button data-v="mix" type="button">おまかせ</button>' +
+      MG.GENRES.map(g => '<button data-v="' + g.id + '" type="button">' + esc(g.tname) + '</button>').join('') +
+      '<button data-v="student" type="button">生徒が選ぶ（ひとりずつ）</button>';
+  }
+  markSeg('segGenre', genreVal(se));
+  setText('genreNote', se.genreMode === 'mix' ? 'おまかせ：地図ごとに、5つのジャンルの中から選びます（同じジャンルが続かないようにします）。'
+    : se.genreMode === 'one' ? gName(se.genre) + '：この回の地図は、すべて「' + gName(se.genre) + '」になります。'
+      : solo ? '生徒が選ぶ：生徒の画面に、地図ごとに（はじめと、4問終わるたびに）ジャンルを選ぶ画面が出ます。「おまかせ」も選べます。'
+        : '生徒が選ぶ：ひとりずつのときだけ使えます。みんなでのときは、全員が同じ地図なので「おまかせ」になります。');
+  setText('levelNote', solo ? 'ひとりずつでは、ここで選んだレベルが、生徒設定で開始レベルを決めていない生徒の、はじめのレベルになります。' : 'みんなでは、全員が同じレベルの地図です。');
+  if ($('levelDetail')._lv !== se.level) { $('levelDetail')._lv = se.level; setHtml('levelDetail', levelDetailHtml(se.level)); }
+  if (!T.levelDone) { T.levelDone = true; setHtml('levelTable', levelTableHtml()); }
+  if (T.rosterStale) { T.rosterStale = false; loadRoster(); }
+}
+/** 選んでいるレベルの内容（ジャンルごとの4問） */
+function levelDetailHtml(lv) {
+  const l = MG.levelTable().find(x => x.level === +lv); if (!l) return '';
+  // どのジャンルも同じ問題のレベル（1・2）は、1列にまとめる
+  const same = l.genres.every(g => g.items.join() === l.genres[0].items.join());
+  const gs = same ? [{ name: 'どのジャンルも同じ', items: l.genres[0].items }] : l.genres;
+  return '<table class="lvtable"><tr><th colspan="' + gs.length + '" style="white-space:normal">レベル' + l.level + '：' + esc(l.note) + '</th></tr><tr>' +
+    gs.map(g => H('th', '', esc(g.name))).join('') + '</tr><tr>' +
+    gs.map(g => H('td', '', '<ol>' + g.items.map(x => '<li>' + esc(x) + '</li>').join('') + '</ol>')).join('') + '</tr></table>';
+}
+function levelTableHtml() {
+  const tb = MG.levelTable();
+  let h = '<table class="lvtable"><tr><th>レベル</th>' + tb[0].genres.map(g => H('th', '', esc(g.name))).join('') + '</tr>';
+  tb.forEach(l => {
+    h += '<tr><th rowspan="2">' + l.level + '</th><td class="lvnote" colspan="' + l.genres.length + '">' + esc(l.note) + '</td></tr><tr>' +
+      l.genres.map(g => H('td', '', '<ul>' + g.items.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>')).join('') + '</tr>';
+  });
+  return h + '</table>';
+}
+
+/* 参加受付 */
+function namePills(names) { return names.length ? names.map(n => H('span', 'name', esc(n))).join('') : H('span', 'note', 'まだ だれも入っていません'); }
+function lobbyHtml(r) {
+  const codeOn = !!(r.codeOn && r.code);
+  const qr = H('div', 'qrbox', qrBlock(r) + H('div', 'qrurl', esc(r.url || '')) + H('button', 'btn-sub', '大きく表示', 'type="button" data-a="bigqr" style="min-height:48px;border-radius:12px;padding:0 18px;font-size:17px;font-weight:700"'));
+  const code = codeOn ? H('div', 'bigcode', '参加コード<b>' + r.code + '</b>') : H('div', 'note', '参加コードは「なし」です（QRコードを読み取ると、そのまま入れます）。');
+  const joined = H('div', 'card', H('h3', '', '参加した人（' + r.joined.length + '人）') + H('div', 'names', namePills(r.joined)));
+  return H('div', 'lobby', qr + H('div', 'lobbyinfo', code + joined));
+}
+function bigQrHtml(r) {
+  const codeOn = !!(r.codeOn && r.code);
+  const on = r.state.phase !== 'wait';
+  return qrBlock(r) + H('div', 'qrurl', esc(r.url || '')) + (codeOn ? H('div', 'bigcode', '参加コード<b>' + r.code + '</b>') : '') +
+    (on ? H('div', 'bigcode', '参加した人 <b style="font-size:inherit;letter-spacing:0">' + r.joined.length + '</b> 人') : H('div', 'note', 'いまは受付の前です。読み取った生徒は、受付が始まると自動で入ります。')) +
+    H('button', 'btn-sub', 'ふつうの表示にもどす', 'type="button" data-a="normalqr" style="min-height:52px;border-radius:12px;padding:0 20px;font-size:19px;font-weight:700"');
+}
+
+/* みんなで：問題が出ているとき */
+async function ensureTMap() {
+  const st = T.last && T.last.state;
+  if (!st || !st.mapKey || T.map.key === st.mapKey || T.map.busy) return;
+  T.map.busy = true;
+  try { const r = await api('teacherMap'); if (r && r.svg) { T.map.key = r.key; T.map.svg = r.svg; } } catch (e) { setText('tNet', errText(e, '地図を読みこめませんでした'), true); }
+  T.map.busy = false;
+  if (T.last) renderTeacher(T.last);
+}
+function renderTLive(r) {
+  const st = r.state, q = st.q, rev = st.phase === 'reveal' ? st.rev : null;
+  if (T.cntRound !== st.round) { T.cntRound = st.round; T.showCnt = false; }   // 人数は、問題ごとに かくした状態から始める
+  const mw = $('tMap');
+  const ok = T.map.key === st.mapKey;
+  const want = ok ? st.mapKey : '';
+  if (mw._key !== want) { mw._key = want; mw.innerHTML = mapSvg(ok ? T.map.svg : null); mw._fit = 0; }
+  if (mw._fit !== mw.clientWidth + 'x' + mw.clientHeight) { mw._fit = mw.clientWidth + 'x' + mw.clientHeight; fitMap(mw); }
+  if (!ok) ensureTMap();
+  setOverlay(mw, st.hintOn && q.hint && !rev ? (q.hint.ov || '') : '', rev && ok ? rev.overlay : '');
+  // 人数は、答えのことばでまとめる（生徒ごとに答え方がちがっても、同じ答えは同じに数える）
+  const byLabel = {};
+  r.list.forEach(a => { byLabel[a.label] = (byLabel[a.label] || 0) + 1; });
+  const counts = {};
+  if (q.type === 'choice') q.choices.forEach((c, k) => { counts[k] = byLabel[q.labels ? q.labels[k] : MG.plain(String(c)).replace(/<svg[\s\S]*?<\/svg>/g, '')] || 0; });
+  let h = H('span', 'qno', '地図 ' + st.mapNo + '（' + (st.level <= 2 ? '' : esc(gName(st.genre)) + '・') + 'レベル' + st.level + '）　問題 ' + (st.qi + 1) + ' / ' + st.nq);
+  h += qHtml(q, { f: P, lock: true, rev: rev, counts: T.showCnt && q.type === 'choice' ? counts : null });
+  if (T.showCnt && r.list.length) {
+    const shown = q.type === 'choice' ? Object.keys(counts).reduce((p, k) => p + counts[k], 0) : 0;
+    if (q.type !== 'choice' || shown < r.list.length) {
+      const g = byLabel;
+      h += H('div', 'anslist', Object.keys(g).sort((x, y) => g[y] - g[x]).map(k => H('div', '', esc(k) + H('b', '', g[k] + '人'))).join(''));
+    }
+  }
+  if (st.hintOn && q.hint && !rev) h += H('div', 'hintbox', 'ヒント：' + P(q.hint.text));
+  if (rev) h += H('div', 'fb nn', H('div', 'ans', '答え：' + P(rev.ansText)) + H('div', '', P(rev.explain)));
+  h += H('div', 'wait', '答えた人 ' + r.list.length + ' / ' + r.joined.length + ' 人') + H('div', 'names', r.list.map(a => H('span', 'name', esc(a.name))).join(''));
+  setHtml('tPanel', h);
+}
+
+/* ひとりずつ・おわり */
+function typesHtml(types) {
+  if (!types || !types.length) return '';
+  return H('div', 'card', H('h3', '', '多かったまちがいの型') + H('div', 'typelist', types.map(t => H('span', '', esc(t.type) + '<b>' + t.n + '</b>')).join('')));
+}
+function boardHtml(r) {
+  const st = r.state;
+  let h = '';
+  if (st.mode === 'solo') {
+    const rows = r.board || [];
+    const done = rows.filter(x => x.st === 'done').length;
+    h += H('div', 'card', H('h3', '', (st.phase === 'end' ? '結果' : 'みんなの進み具合') + '（' + done + ' / ' + rows.length + '人が終わり）') +
+      (rows.length ? H('table', 'table', H('tr', '', ['名前', '状態', '地図', '答えた数', '正解', '今のレベル', 'レベルの変化', 'ジャンル', 'のこり'].map(x => H('th', '', x)).join('')) +
+        rows.map(x => {
+          const stt = x.st === 'done' ? H('span', 'tag2 done', '終わり') : x.st === 'play' ? H('span', 'tag2 play', 'とりくみ中') : H('span', 'tag2', 'まだ');
+          const ch = x.hist && x.hist.length > 1 ? x.hist.join(' → ') : (x.st === 'ready' ? '' : '変化なし');
+          const left = x.st === 'play' && x.left ? Math.ceil(x.left / 60000) + '分' : '';
+          return H('tr', '', H('td', '', esc(x.name)) + H('td', '', stt) + H('td', 'num', x.maps || '') + H('td', 'num', x.n) + H('td', 'num', x.ok) +
+            H('td', 'num', x.lv ? 'レベル ' + x.lv : '') + H('td', '', ch) + H('td', '', esc((x.genres || []).join('・'))) + H('td', 'num', left));
+        }).join('')) : H('div', 'note', 'まだ だれも始めていません')));
+  } else {
+    const rows = r.rows || [];
+    h += H('div', 'card', H('h3', '', '結果') +
+      (rows.length ? H('table', 'table', H('tr', '', ['名前', '正解', '問題数'].map(x => H('th', '', x)).join('')) +
+        rows.map(x => H('tr', '', H('td', '', esc(x.name)) + H('td', 'num', x.ok) + H('td', 'num', x.total))).join('')) : H('div', 'note', '参加した人がいませんでした')));
+  }
+  return h + typesHtml(r.types);
+}
+
+/* ----- 下のボタン ----- */
+function renderFoot(r) {
+  const st = r.state, phase = st.phase;
+  const key = [phase, st.round, st.qi, st.mode, !!(st.q && st.q.hint), st.hintOn, T.busy, T.showCnt].join('|');
+  if (key === T.footKey) return;
+  T.footKey = key;
+  const btn = (act, label, cls, confirm) => H('button', cls || 'btn-main', esc(label), 'type="button" data-act="' + act + '"' + (confirm ? ' data-confirm="' + esc(confirm) + '"' : ''));
+  let h = '';
+  if (phase === 'wait') h = btn('teacherStart', 'この設定で受付を始める');
+  else if (phase === 'lobby') h = btn('teacherBegin', st.mode === 'solo' ? 'この回をはじめる（生徒が自分のペースで進めます）' : 'この回をはじめる（1まいめの地図を出す）') + btn('teacherRestart', '受付をやめる', 'btn-sub');
+  else if (phase === 'play') h = btn('showQr', 'QRコード', 'btn-sub') + btn('teacherEnd', 'この回を終わる', 'btn-main', 'もう一度押すと、この回が終わります');
+  else if (phase === 'open') {
+    if (st.q && st.q.hint && !st.hintOn) h += btn('teacherHint', 'ヒントを出す', 'btn-sub');
+    h += btn('teacherClose', 'しめきる');
+  } else if (phase === 'closed') h = btn('teacherReveal', '答え合わせ');
+  else if (phase === 'reveal') {
+    // みんなで：先生の見立てで、つぎの問題から レベルを上げる・下げる（新しい地図になる）
+    const lv = st.level || 0;
+    if (st.mode === 'all' && lv) {
+      if (lv > 1) h += H('button', 'btn-sub', esc('レベル' + (lv - 1) + 'に下げる'), 'type="button" data-act="teacherNext" data-d="-1"');
+      if (lv < 6) h += H('button', 'btn-sub', esc('レベル' + (lv + 1) + 'に上げる'), 'type="button" data-act="teacherNext" data-d="1"');
+    }
+    if (st.qi < 3) h += btn('teacherNext', 'つぎの問題へ') + btn('teacherEnd', 'ここで終わる', 'btn-sub', 'もう一度押すと、この回が終わります');
+    else h += btn('teacherNext', 'つぎの地図へ') + btn('teacherEnd', 'この回を終わる', 'btn-sub');
+  } else if (phase === 'end') h = btn('teacherStart', '同じ設定でもう一度 受付を始める') + btn('teacherRestart', '設定を変える', 'btn-sub');
+  if (st.mode === 'all' && ['open', 'closed', 'reveal'].indexOf(phase) >= 0) h = btn('showQr', 'QRコード', 'btn-sub') + btn('toggleCnt', T.showCnt ? '人数をかくす' : '人数を出す', 'btn-sub') + h;
+  setHtml('tFoot', h);
+}
+
+async function teacherPoll() {
+  if (active !== 'teacher') return;
+  if (!T.busy) {
+    try {
+      const r = await api('teacherStatus');
+      setText('tNet', '');
+      renderTeacher(r);
+    } catch (e) { setText('tNet', errText(e, 'つながりにくいです'), true); }
+  }
+  if (active === 'teacher') {
+    const ph = T.last ? T.last.state.phase : 'wait';
+    T.timer = setTimeout(teacherPoll, (ph === 'wait' || ph === 'end' || ph === 'play' ? 5000 : 3000) * (0.85 + Math.random() * 0.3));
+  }
+}
+async function teacherAct(fn, arg) {
+  if (T.busy) return;
+  T.busy = true;
+  document.querySelectorAll('#tFoot button').forEach(b => { b.disabled = true; });
+  try {
+    if (arg === undefined) await api(fn); else await api(fn, arg);
+    const r = await api('teacherStatus');
+    T.busy = false; T.footKey = ''; $('tFoot')._h = '';   // 押せなくしたボタンを、作りなおす
+    setText('tNet', '');
+    renderTeacher(r);
+  } catch (e) {
+    T.busy = false; T.footKey = ''; $('tFoot')._h = '';
+    setText('tNet', errText(e), true);
+    if (T.last) renderFoot(T.last);
+  }
+}
+document.addEventListener('click', e => {
+  if (active !== 'teacher') return;
+  let b = e.target.closest('#tFoot button[data-act]');
+  if (b) {
+    if (b.dataset.confirm && !b._arm) {
+      b._arm = true; b.classList.add('arm'); const lab = b.textContent; b.textContent = b.dataset.confirm;
+      setTimeout(() => { if (b.isConnected) { b._arm = false; b.classList.remove('arm'); b.textContent = lab; } }, 3500);
+      return;
+    }
+    if (b.dataset.act === 'toggleCnt') { T.showCnt = !T.showCnt; T.footKey = ''; if (T.last) renderTeacher(T.last); return; }
+    if (b.dataset.act === 'showQr') { T.bigQr = true; if (T.last) renderTeacher(T.last); return; }
+    if (b.dataset.d) teacherAct(b.dataset.act, { d: +b.dataset.d }); else teacherAct(b.dataset.act);
+    return;
+  }
+  if (e.target.closest('[data-a="bigqr"]')) { T.bigQr = true; if (T.last) renderTeacher(T.last); return; }
+  if (e.target.closest('[data-a="normalqr"]')) { T.bigQr = false; if (T.last) renderTeacher(T.last); }
+});
+$('tQrBtn').addEventListener('click', () => { T.bigQr = true; if (T.last) renderTeacher(T.last); });
+$('tHelpBtn').addEventListener('click', () => { $('helpBody').innerHTML = HELP_T; $('helpOv').classList.remove('hidden'); });
+$('helpClose').addEventListener('click', () => $('helpOv').classList.add('hidden'));
+
+/* ----- 受付の前のボタン ----- */
+function bindSeg(id, key, conv) {
+  $(id).addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    markSeg(id, b.dataset.v);
+    const o = {}; o[key] = conv ? conv(b.dataset.v) : b.dataset.v;
+    teacherAct('teacherSettings', o);
+  });
+}
+bindSeg('segMode', 'mode');
+$('segGenre').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  markSeg('segGenre', b.dataset.v);
+  const v = b.dataset.v;
+  teacherAct('teacherSettings', v === 'mix' || v === 'student' ? { genreMode: v } : { genreMode: 'one', genre: v });
+});
+bindSeg('segLevel', 'level', v => +v);
+bindSeg('segStyle', 'style');
+bindSeg('segCode', 'codeOn', v => v === '1');
+bindSeg('segAuto', 'auto', v => v === '1');
+bindSeg('segKana', 'kana');
+bindSeg('segGuide', 'guideEvery', v => v === '1');
+bindSeg('segSound', 'sound', v => v === '1');
+const sendDeb = {};
+function debSend(key, obj) {
+  clearTimeout(sendDeb[key]);
+  sendDeb[key] = setTimeout(() => { if (T.busy) { debSend(key, obj); return; } teacherAct('teacherSettings', obj); }, 600);
+}
+initNum('nbTime', 1, 60, v => debSend('time', { timeMin: v }));
+initNum('nbUp', 1, 20, v => debSend('up', { upN: v }));
+initNum('nbDown', 1, 20, v => debSend('down', { downN: v }));
+
+/* ----- 名簿 ----- */
+let nameMode = 'roster';
+async function loadRoster() {
+  setText('rosterNote', '');
+  try {
+    const r = await api('teacherRoster');
+    nameMode = r.mode;
+    markSeg('segNameMode', r.mode);
+    $('rosterField').classList.toggle('hidden', r.mode !== 'roster');
+    $('guestNote').classList.toggle('hidden', r.mode !== 'guest');
+    $('makeRoster').classList.toggle('hidden', r.exists);
+    setHtml('rosterList', r.groups.map(g => H('button', 'setbtn' + (g.name === r.current ? ' on' : ''), H('span', '', esc(g.name)) + H('small', '', g.count + '人'), 'type="button" data-g="' + esc(g.name) + '"')).join(''));
+    const cur = r.groups.find(g => g.name === r.current);
+    setText('rosterNote', !r.exists ? '「名簿」タブがまだありません。作るまではキャラで選びます。'
+      : !cur || !cur.count ? '名簿に名前がありません。名前が入るまではキャラで選びます。'
+        : '「名簿」タブの1行めが名簿の名前、その下に生徒の名前を書きます。書きかえたら、この画面を開きなおしてください。');
+  } catch (e) { setText('rosterNote', errText(e, '読みこめませんでした'), true); }
+}
+$('segNameMode').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b || b.dataset.v === nameMode) return;
+  nameMode = b.dataset.v;
+  markSeg('segNameMode', nameMode);
+  $('rosterField').classList.toggle('hidden', nameMode !== 'roster');
+  $('guestNote').classList.toggle('hidden', nameMode !== 'guest');
+  await teacherAct('teacherSettings', { nameMode: nameMode });
+  loadRoster();
+});
+document.addEventListener('click', async e => {
+  const b = e.target.closest('#rosterList button.setbtn'); if (!b) return;
+  await teacherAct('teacherSettings', { rosterGroup: b.dataset.g });
+  loadRoster();
+});
+$('makeRoster').addEventListener('click', async () => {
+  setText('rosterNote', '作っています…');
+  try { await api('teacherMakeRoster'); } catch (e) { /* 読みなおしでわかる */ }
+  loadRoster();
+});
+
+/* ----- くわしい設定 ----- */
+function syncSettings(r) {
+  const se = r.settings;
+  markSeg('segKana', se.kana);
+  markSeg('segGuide', se.guideEvery ? '1' : '0');
+  markSeg('segSound', se.sound ? '1' : '0');
+  if (document.activeElement !== $('qrUrlIn')) $('qrUrlIn').value = se.qrUrl || '';
+}
+async function loadMembers() {
+  try {
+    const r = await api('teacherMembers');
+    setHtml('memberList', r.names.length ? r.names.map(n => H('button', '', P(n), 'type="button" data-n="' + esc(n) + '"')).join('') : H('span', 'note', 'まだ だれも選んでいません'));
+  } catch (e) { /* 次に開いたときに読む */ }
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('#memberList button'); if (!b) return;
+  if (!b.classList.contains('arm')) {
+    document.querySelectorAll('#memberList .arm').forEach(x => x.classList.remove('arm'));
+    b.classList.add('arm'); setTimeout(() => b.classList.remove('arm'), 3000); return;
+  }
+  b.disabled = true;
+  try { await api('teacherRelease', b.dataset.n); } catch (err) { /* なにもしない */ }
+  loadMembers();
+});
+function twoTap(el, idle, armed, run) {
+  let t = null;
+  el.addEventListener('click', () => {
+    if (t) { clearTimeout(t); t = null; el.classList.remove('arm'); el.textContent = idle; run(); }
+    else { el.classList.add('arm'); el.textContent = armed; t = setTimeout(() => { t = null; el.classList.remove('arm'); el.textContent = idle; }, 3000); }
+  });
+}
+twoTap($('clearNames'), 'みんなに選びなおしてもらう', 'もう一度押すと、みんなの名前が消えます', async () => { await teacherAct('teacherClearNames'); loadMembers(); });
+twoTap($('newCode'), '新しいコードにする', 'もう一度押すと、今のコードが使えなくなります', () => teacherAct('teacherNewCode'));
+$('qrUrlIn').addEventListener('change', () => teacherAct('teacherSettings', { qrUrl: $('qrUrlIn').value }));
+$('tSetBtn').addEventListener('click', () => { if (T.last) syncSettings(T.last); loadMembers(); $('setOv').classList.remove('hidden'); });
+$('setClose').addEventListener('click', () => { $('setOv').classList.add('hidden'); T.map.key = ''; });
+
+/* ----- 生徒ごとの設定（答え方・ジャンル・レベル） ----- */
+const STU_GENRES = [['', '全体'], ['mix', 'おまかせ'], ['park', '公園'], ['bus', 'バス'], ['route', '道じゅん'], ['board', 'あんない板'], ['train', '電車'], ['student', '生徒が選ぶ']];
+function genreSelHtml(v) { return '<select class="genresel">' + STU_GENRES.map(p => '<option value="' + p[0] + '"' + (v === p[0] ? ' selected' : '') + '>' + p[1] + '</option>').join('') + '</select>'; }
+function numHtml(k, v) { return '<div class="numbox" data-k="' + k + '"><button type="button" data-d="-1">▽</button><input type="text" inputmode="numeric" value="' + v + '"><button type="button" data-d="1">△</button></div>'; }
+async function openStu() {
+  $('stuOv').classList.remove('hidden');
+  setText('stuMsg', '');
+  setHtml('stuBody', esc('読みこんでいます…'));
+  try {
+    const group = T.last ? (T.last.settings.rosterGroup || '') : '';
+    const d = await api('getStudentTable', group);
+    setText('stuGroup', 'いまの名簿：' + (group || '（先頭の名簿）') + '　　全体の答え方：' + (STYLE_TEXT[d.style] || '') + '　　全体の自動上下：' + (d.auto ? 'オン' : 'オフ'));
+    setHtml('stuBody', !d.rows.length ? H('div', 'note', '名簿に生徒がいません。「名簿」タブに名前を書いてから、開きなおしてください。')
+      : H('table', 'table stutable', H('tr', '', ['名前', '答え方', 'ジャンル', '開始レベル', '最低レベル', '最高レベル', '自動上下'].map(x => H('th', '', x)).join('')) +
+        d.rows.map(x => H('tr', '', H('td', '', P(x.name)) +
+          H('td', '', H('div', 'seg stylebox', [['', '全体'], ['auto', 'レベルに'], ['c2', '2択'], ['c4', '4択'], ['num', '数']].map(p => H('button', (x.style === p[0] ? 'on' : ''), p[1], 'type="button" data-v="' + p[0] + '"')).join(''))) +
+          H('td', '', genreSelHtml(x.genre || '')) +
+          H('td', '', numHtml('lv', x.lv)) + H('td', '', numHtml('lo', x.lo)) + H('td', '', numHtml('hi', x.hi)) +
+          H('td', '', H('div', 'seg autobox', [['', 'ふつう'], ['on', 'オン'], ['off', 'オフ']].map(p => H('button', (x.auto === p[0] ? 'on' : ''), p[1], 'type="button" data-v="' + p[0] + '"')).join(''))),
+        'data-name="' + esc(x.name) + '"')).join('')));
+  } catch (e) { setHtml('stuBody', esc(errText(e, '読みこめませんでした'))); }
+}
+$('tStuBtn').addEventListener('click', openStu);
+$('stuClose').addEventListener('click', () => $('stuOv').classList.add('hidden'));
+document.addEventListener('click', e => {
+  const b = e.target.closest('#stuBody button'); if (!b) return;
+  const box = b.closest('.numbox');
+  if (box) { const inp = box.querySelector('input'); let v = toNum(inp.value); if (isNaN(v)) v = 0; inp.value = Math.max(0, Math.min(6, v + (+b.dataset.d || 0))); return; }
+  const seg = b.closest('.seg'); if (seg) seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+});
+document.addEventListener('change', e => {
+  const inp = e.target.closest && e.target.closest('#stuBody input'); if (!inp) return;
+  const v = toNum(inp.value); inp.value = isNaN(v) ? 0 : Math.max(0, Math.min(6, v));
+});
+$('stuSave').addEventListener('click', async () => {
+  const rows = [];
+  document.querySelectorAll('#stuBody tr[data-name]').forEach(tr => {
+    const g = k => toNum(tr.querySelector('.numbox[data-k="' + k + '"] input').value) || 0;
+    const on = tr.querySelector('.autobox button.on');
+    const sy = tr.querySelector('.stylebox button.on');
+    const gs = tr.querySelector('.genresel');
+    rows.push({ name: tr.dataset.name, style: sy ? sy.dataset.v : '', genre: gs ? gs.value : '', lv: g('lv'), lo: g('lo'), hi: g('hi'), auto: on ? on.dataset.v : '' });
+  });
+  setText('stuMsg', '保存しています…');
+  try { await api('saveStudentTable', rows); setText('stuMsg', '保存しました'); } catch (e) { setText('stuMsg', errText(e, '保存できませんでした'), true); }
+});
+/* ===== 画面の切りかえ ===== */
+function show(page) {
+  active = page;
+  clearTimeout(S.timer); clearTimeout(T.timer);
+  $('student').classList.toggle('hidden', page !== 'student');
+  $('teacher').classList.toggle('hidden', page !== 'teacher');
+  if (!HAS_GAS) {
+    $('pvTeach').classList.toggle('hidden', page !== 'student');
+    $('pvT').classList.toggle('on', page === 'teacher');
+    $('pvS').classList.toggle('on', page === 'student');
+  }
+  if (page === 'student') { KANA_ONLY = !!(S.state && S.state.kana === 'hira'); studentStart(); }
+  else { KANA_ONLY = false; T.footKey = ''; T.rosterStale = true; teacherPoll(); }
+}
+if (typeof MG === 'undefined' || !MG) {
+  document.body.insertAdjacentHTML('afterbegin', '<div class="net err">地図を作る部分を読みこめませんでした。Code.gs と index を貼りなおして、新バージョンでデプロイしてください。</div>');
+}
+if (!HAS_GAS) {
+  // おためし：にせのサーバーで動かす（GASでは出ない）
+  $('pv').classList.remove('hidden');
+  const fixed = RAW_PAGE === 'teacher' || RAW_PAGE === 'student';
+  $('pvSwitch').classList.toggle('hidden', fixed);
+  $('pvT').addEventListener('click', () => show('teacher'));
+  $('pvS').addEventListener('click', () => show('student'));
+  $('pvTeach').addEventListener('click', e => {
+    const b = e.target.closest('button[data-d]'); if (!b) return;
+    try { DEMO.call(b.dataset.d, []); } catch (err) { setText('sNet', err.message || 'うまくいかなかったよ'); }
+    studentPoll();
+  });
+}
+if (RAW_PAGE === 'teacher' || RAW_PAGE === 'student') show(RAW_PAGE);
+else if (HAS_GAS) show('student');
+else show('teacher');
+</script>
+</body>
+</html>
