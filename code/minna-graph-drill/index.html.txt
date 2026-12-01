@@ -474,7 +474,7 @@ table.mt td{padding:7px 6px;border-bottom:1px solid #edf1f5;vertical-align:middl
       </div>
       <div class="t-row m-self t-sub"><span class="t-name">つぎのジャンルへ</span>
         <div class="seg" data-key="next"><button data-val="true">進む</button><button data-val="false">進まない</button></div>
-        <p class="note">習得したら、むずかしさの順（棒グラフ→折れ線グラフ）でつぎのジャンル（その生徒が「出す」になっていて、まだ習得していないもの）に進みます。受付で選んでいないジャンルにも進みます。</p>
+        <p class="note">習得したら、むずかしさの順（棒グラフ→折れ線グラフ）でつぎのジャンル（その生徒の「出すジャンル」で「出さない」になっていなくて、まだ習得していないもの）に進みます。受付で選んでいないジャンルにも進みます。</p>
       </div>
       <div class="t-row m-self t-sub"><span class="t-name">たまに出す</span>
         <div class="seg" data-key="sometimes"><button data-val="true">出す</button><button data-val="false">出さない</button></div>
@@ -528,8 +528,8 @@ table.mt td{padding:7px 6px;border-bottom:1px solid #edf1f5;vertical-align:middl
       <h2>生徒ごとの設定（レベル・答え方）</h2>
       <div class="t-row"><span class="t-name">ジャンル</span><div id="cfgGenre" class="seg"></div></div>
       <div class="t-row"><span class="t-name">名簿</span><div id="cfgGroup" class="seg"></div></div>
-      <p class="note">出す：「ひとりずつ」で、この生徒にこのジャンルを出すかどうか（×のジャンルは、つぎのジャンルへ進む先にも入りません）。レベル：はじめのレベル（空なら前回のレベル、それもなければレベル1）。レベルの上限・下限はありません。答え方：この生徒の答え方（「先生の設定」のときは、受付で選んだ答え方になります）。習得を外すと、ふつうの練習にもどります。スプレッドシートの「生徒設定」タブで変えてもかまいません（答え方の列には「4択」「2択」「記述」と書きます）。</p>
-      <div class="tblwrap"><table class="mt cfgtbl"><thead><tr><th>名前</th><th>出す</th><th>レベル</th><th>自動調整</th><th>答え方</th><th>前回のレベル</th><th>習得</th><th>タイムアタック最高</th></tr></thead><tbody id="cfgBody"></tbody></table></div>
+      <p class="note">出すジャンル：「ひとりずつ」で、この生徒に出すジャンル（押すたびに 先生の設定 → 棒グラフだけ → 折れ線グラフだけ → 両方 と変わります。棒グラフ・折れ線グラフのどちらの表で変えても同じです）。「先生の設定」のときは、受付で選んだジャンルが出ます。「みんなで」では、全員が受付で選んだジャンルになります。レベル：はじめのレベル（空なら前回のレベル、それもなければレベル1）。レベルの上限・下限はありません。答え方：この生徒の答え方（「先生の設定」のときは、受付で選んだ答え方になります）。習得を外すと、ふつうの練習にもどります。スプレッドシートの「生徒設定」タブで変えてもかまいません（答え方の列には「4択」「2択」「記述」と書きます）。</p>
+      <div class="tblwrap"><table class="mt cfgtbl"><thead><tr><th>名前</th><th>出すジャンル<br>（ひとりずつ）</th><th>レベル</th><th>自動調整</th><th>答え方</th><th>前回のレベル</th><th>習得</th><th>タイムアタック最高</th></tr></thead><tbody id="cfgBody"></tbody></table></div>
       <div class="t-actions"><button id="cfgSave" class="primary" style="font-size:18px">生徒ごとの設定を保存する</button><span id="cfgMsg" class="note" style="width:auto"></span></div>
     </section>
 
@@ -1426,6 +1426,25 @@ function buildSet(key, level, n) {
 function howName(k) { return k === 0 ? '記述' : k + '択'; }
 function ansName(k) { return k === 'input' ? '記述' : k === 'two' ? '2択' : '4択'; }
 function gname(k) { return GENRES[k] ? GENRES[k].name : k; }
+// 生徒ごとの「出すジャンル」（ひとりずつ）。pick は ''（先生の設定）／'on'／'off'
+// ○か×が1つでもある生徒は、×でないジャンル。どれも空なら、先生が受付で選んだジャンル
+function studentGenres(teacherGenres, conf) {
+  conf = conf || {};
+  var explicit = GENRE_ORDER.some(function (k) { return conf[k] && conf[k].pick; });
+  if (!explicit) return teacherGenres.slice();
+  var out = GENRE_ORDER.filter(function (k) { return !(conf[k] && conf[k].pick === 'off'); });
+  return out.length ? out : teacherGenres.slice();
+}
+// 先生画面の表示：'' 先生の設定／'bou'／'ore'／'both'
+function gpickOf(picks) {
+  var conf = {};
+  GENRE_ORDER.forEach(function (k) { conf[k] = { pick: (picks || {})[k] || '' }; });
+  if (!GENRE_ORDER.some(function (k) { return conf[k].pick; })) return '';
+  var g = studentGenres([], conf);
+  return g.length === GENRE_ORDER.length ? 'both' : (g[0] || '');
+}
+var GPICK_CYCLE = ['', 'bou', 'ore', 'both'];
+function gpickLabel(v) { return v === 'both' ? '両方' : v ? gname(v) + 'だけ' : '先生の設定'; }
 function kindName(q) {
   if (q.kind === 'max') return q.g === 'ore' ? '一番高い' : '一番多い';
   if (q.kind === 'min') return q.g === 'ore' ? '一番低い' : '一番少ない';
@@ -1473,7 +1492,7 @@ var DEMO = (function () {
   var DEF = { mode: 'all', genres: ['bou'], level: 3, levelMode: 'all', count: 4, minutes: 10, order: 'seq', answer: 'four', autoLv: true, up: 3, down: 2, master: 20, sometimes: true, rate: 20, ta: true, taSec: 60, next: true, flagN: 3, sound: true, kana: 'ruby', guide: 'first', join: 'roster', roster: '1組', useCode: false };
   var ROSTERS = [{ title: '1組', names: ['あおやま', 'いしかわ', 'うちだ', 'えのもと', 'おかの'] }, { title: '2組', names: ['きむら', 'くどう', 'さとう'] }];
   var S = { round: null, mem: [], st: {}, seen: {}, sets: {}, prevMem: [], last: clone(DEF), guests: {}, conf: {}, logs: [], sums: [], timer: null, seenIds: {} };
-  function blank() { return { show: true, level: '', auto: true, answer: '', mastered: false, mdate: '', best: '', last: '' }; }
+  function blank() { return { show: true, pick: '', level: '', auto: true, answer: '', mastered: false, mdate: '', best: '', last: '' }; }
   function confOf(name) { var o = {}; GENRE_ORDER.forEach(function (k) { o[k] = Object.assign(blank(), (S.conf[name] || {})[k] || {}); }); return o; }
   function setConf(name, k, patch) { S.conf[name] = S.conf[name] || {}; S.conf[name][k] = Object.assign(blank(), S.conf[name][k] || {}, patch); }
   // 例：いしかわさんは棒グラフを習得ずみ、うちださんは2択、えのもとさんは記述
@@ -1481,6 +1500,8 @@ var DEMO = (function () {
   setConf('うちだ', 'bou', { answer: 'two', level: 1 });
   setConf('えのもと', 'bou', { answer: 'input', level: 4 });
   setConf('あおやま', 'bou', { level: 6 });
+  // おかのさんは「折れ線グラフだけ」
+  setConf('おかの', 'bou', { pick: 'off', show: false }); setConf('おかの', 'ore', { pick: 'on', level: 2 });
   function pub(r) {
     if (!r) return null;
     var o = { id: r.id, prevId: r.prevId, status: r.status, curQ: r.curQ, code: !!r.code, startedAt: r.startedAt, showRes: !!r.showRes, plan: r.plan || [] };
@@ -1637,7 +1658,7 @@ var DEMO = (function () {
   }
   function simSelf(f) {
     var s = S.round.settings, per = {};
-    s.genres.forEach(function (k) { var c = f.conf[k]; if (c.show === false) return; var lv = c.level || 1; per[k] = { genre: k, start: lv, level: lv, n: 0, correct: 0, top: '', mastered: c.mastered, flag: false, best: c.best }; });
+    studentGenres(s.genres, f.conf).forEach(function (k) { var c = f.conf[k]; var lv = c.level || 1; per[k] = { genre: k, start: lv, level: lv, n: 0, correct: 0, top: '', mastered: c.mastered, flag: false, best: c.best }; });
     return { per: per, count: 0, correct: 0, low: 0 };
   }
   function stepSelf(f, r) {
@@ -1686,9 +1707,15 @@ var DEMO = (function () {
     api_tShowRes: function (rid, on) { if (S.round) S.round.showRes = on === true; return S.round; },
     api_tGetConf: function (k, group) {
       var names = group === '__guest' ? guestList() : (ROSTERS.filter(function (x) { return x.title === group; })[0] || ROSTERS[0]).names;
-      return names.map(function (n) { return Object.assign({ name: n }, confOf(n)[k]); });
+      return names.map(function (n) { var c = confOf(n), pk = {}; GENRE_ORDER.forEach(function (g) { pk[g] = c[g].pick; }); return Object.assign({ name: n, gpick: gpickOf(pk) }, c[k]); });
     },
-    api_tSaveConf: function (k, rows) { rows.forEach(function (r) { var p = { show: r.show, level: r.level, auto: r.auto, answer: r.answer || '' }; if (r.unmaster) { p.mastered = false; p.mdate = ''; } setConf(r.name, k, p); }); return true; },
+    api_tSaveConf: function (k, rows) {
+      rows.forEach(function (r) {
+        var p = { level: r.level, auto: r.auto, answer: r.answer || '' }; if (r.unmaster) { p.mastered = false; p.mdate = ''; } setConf(r.name, k, p);
+        if (r.gpick !== undefined) GENRE_ORDER.forEach(function (g) { var v = !r.gpick ? '' : (r.gpick === 'both' || r.gpick === g ? 'on' : 'off'); setConf(r.name, g, { pick: v, show: v !== 'off' }); });
+      });
+      return true;
+    },
     api_tRecords: function () {
       var by = {};
       S.logs.forEach(function (l) { if (!l.ml) return; var k = l.name + '｜' + l.genre; by[k] = by[k] || {}; by[k][l.ml] = (by[k][l.ml] || 0) + 1; });
@@ -2032,8 +2059,7 @@ function setupSelf(rd, conf) {
     conf: conf, gs: {}, main: [], review: [], cur: '', endAt: saved ? saved.endAt : 0,
     timeUp: false, ended: false, finished: false, count: 0, correct: 0, ta: null, taKey: '', hist: []
   };
-  var allowed = rd.genres.filter(function (k) { return !conf[k] || conf[k].show !== false; });
-  if (!allowed.length) allowed = rd.genres.slice();
+  var allowed = studentGenres(rd.genres, conf);
   allowed.forEach(function (k) { initG(k); });
   if (saved && saved.gs) {
     D.count = saved.count || 0; D.correct = saved.correct || 0; D.taKey = saved.taKey || ''; D.cur = saved.cur || '';
@@ -2072,7 +2098,7 @@ function nextGenre(k) {
   var list = GENRE_ORDER.slice(i + 1).concat(GENRE_ORDER.slice(0, i + 1));
   for (var j = 0; j < list.length; j++) {
     var g = list[j], c = D.conf[g] || {};
-    if (c.show === false) continue;
+    if (c.pick === 'off' || c.show === false) continue;
     if (D.gs[g] ? D.gs[g].mastered : c.mastered) continue;
     if (D.main.indexOf(g) >= 0) continue;
     return g;
@@ -2558,7 +2584,7 @@ function renderSettingsT() {
     var i = s.genres.indexOf(k), ord = self && s.genres.length > 1 && s.order === 'seq' && i >= 0 ? '<span class="ord">' + (i + 1) + '</span>' : '';
     return '<button class="gchip' + (i >= 0 ? ' on' : '') + '" data-g="' + k + '">' + ord + gname(k) + '</button>';
   }).join('');
-  swap('gNote', self ? '1つでも2つでも選べます（むずかしさの順に並んでいます）。生徒ごとの「出す」が「×」のジャンルは、その生徒には出ません。' : '「みんなで」は1つ選びます。全員に同じグラフ・同じ問題を出します（レベルが生徒ごとのときは、レベルごとに別の問題）。');
+  swap('gNote', self ? '1つでも2つでも選べます（むずかしさの順に並んでいます）。生徒ごとの設定で「出すジャンル」を決めた生徒には、そちらのジャンルが出ます（受付で選んでいないジャンルでも出ます）。' : '「みんなで」は1つ選びます。全員に同じグラフ・同じ問題を出します（レベルが生徒ごとのときは、レベルごとに別の問題）。');
   document.querySelectorAll('#setCard .m-all').forEach(function (el) { el.classList.toggle('hidden', self); });
   document.querySelectorAll('#setCard .m-self').forEach(function (el) { el.classList.toggle('hidden', !self); });
   document.querySelectorAll('#setCard .m-multi').forEach(function (el) { el.classList.toggle('hidden', !self || s.genres.length < 2); });
@@ -2901,7 +2927,7 @@ function drawCfg() {
   var rows = T.cfg.rows;
   if (!rows.length) { swap('cfgBody', '<tr><td colspan="8" class="subc">' + (T.cfg.group === '__guest' ? 'まだゲストで参加した端末はありません。' : 'この名簿には名前がありません。') + '</td></tr>'); return; }
   var b = swap('cfgBody', rows.map(function (r, i) {
-    return '<tr><td><b>' + esc(r.name) + '</b></td><td><button class="tog' + (r.show ? ' on' : '') + '" data-i="' + i + '" data-t="show">' + (r.show ? '○ 出す' : '× 出さない') + '</button></td>' +
+    return '<tr><td><b>' + esc(r.name) + '</b></td><td><button class="tog ans' + (r.gpick ? ' set' : '') + '" data-i="' + i + '" data-t="gpick">' + gpickLabel(r.gpick) + '</button></td>' +
       '<td>' + stepCell(i, 'level', r.level) + '</td>' +
       '<td><button class="tog' + (r.auto ? ' on' : '') + '" data-i="' + i + '" data-t="auto">' + (r.auto ? 'する' : 'しない') + '</button></td>' +
       '<td><button class="tog ans' + (r.answer ? ' set' : '') + '" data-i="' + i + '" data-t="answer">' + ansLabel(r.answer) + '</button></td>' +
@@ -2930,6 +2956,7 @@ function drawCfg() {
       var r = T.cfg.rows[+x.dataset.i], t = x.dataset.t;
       if (t === 'unmaster') r.unmaster = true;
       else if (t === 'answer') r.answer = ANS_CYCLE[(ANS_CYCLE.indexOf(r.answer || '') + 1) % ANS_CYCLE.length];
+      else if (t === 'gpick') r.gpick = GPICK_CYCLE[(GPICK_CYCLE.indexOf(r.gpick || '') + 1) % GPICK_CYCLE.length];
       else r[t] = !r[t];
       swap('cfgMsg', ''); drawCfg();
     });
@@ -2978,7 +3005,7 @@ function teacherGuide() {
       '<li>QRコードが出ます。<b>「QRコードを大きく表示」</b>で教室の大きな画面に映し、生徒のiPadで読み取ります（「ふつうの表示にもどす」でもどります）。</li>' +
       '<li><b>みんなで</b>：全員がそろったら<b>「1問目を出す」</b>。グラフと問題だけの大きな画面になるので、そのまま映せます。答えた人数を見て<b>「つぎの問題へ」</b>。途中でむずかしさを変えたいときは、<b>「つぎのレベルへ」「前のレベルへ」</b>を押すと、つぎの問題からレベルが変わります（いま出している問題は変わりません）。<b>「正解と答えの分かれ方を表示する」</b>でみんなで答え合わせができます（グラフに答えの場所と数が出ます）。</li>' +
       '<li><b>ひとりずつ</b>：生徒は自分で進みます。レベルは自動に上下します（上限・下限はありません）。いちばん上のレベルで続けて正解すると<b>「習得」</b>になり、<b>「つぎのジャンルへ」</b>が「進む」なら次のジャンルに進みます。終えるときは<b>「この回を終える」</b>。</li>' +
-      '<li><b>答え方を生徒ごとに変える</b>ときは、<b>「生徒ごとの設定を開く」</b>の〈答え方〉を押して、4択・2択・記述を選び、<b>「生徒ごとの設定を保存する」</b>を押します（「先生の設定」のままなら、受付で選んだ答え方になります）。レベルや「出す」も、ここで決められます。</li>' +
+      '<li><b>答え方を生徒ごとに変える</b>ときは、<b>「生徒ごとの設定を開く」</b>の〈答え方〉を押して、4択・2択・記述を選び、<b>「生徒ごとの設定を保存する」</b>を押します（「先生の設定」のままなら、受付で選んだ答え方になります）。レベルや、生徒ごとに出すジャンル（〈出すジャンル〉：棒グラフだけ・折れ線グラフだけ・両方）も、ここで決められます。</li>' +
       '<li>終わった生徒は「おわったよ」の画面で待ちます。<b>「生徒の画面に結果を出す」</b>を押すと、生徒の画面に結果が出ます。</li>' +
       '<li>記録はスプレッドシートの「記録」「回ごとの記録」タブに残ります。<b>「スプレッドシートの記録を読み込む」</b>で、ここでも見られます。</li></ol>'
   }], true, null);

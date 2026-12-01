@@ -27,6 +27,7 @@ const GENRES = {
 //   棒グラフ：新1＝マスを数える（新しい段）、新4〜6＝ちがい①〜③（新しい段）
 //   折れ線グラフ：新3〜5＝ちがい①〜③（新しい段）
 const LV_VER = '2';
+const SHOW_VER = '2';
 const LV_OLD_TO_NEW = { bou: [0, 2, 3, 7, 8, 9, 10], ore: [0, 1, 2, 6, 7, 8, 9] };
 const GENRE_ORDER = ['bou', 'ore'];
 // 答え方（生徒設定の〈答え方〉列。空らんは、先生が受付で選んだ答え方になる）
@@ -73,7 +74,7 @@ function setup() {
 // 「生徒設定」タブの〈レベル〉〈前回のレベル〉と、先生が前に選んだレベルを読みかえる。
 // 「記録」「回ごとの記録」タブは、前の番号のまま残す
 function migrateLevels_() {
-  if (props_().getProperty('LV_VER') === LV_VER) return;
+  if (props_().getProperty('LV_VER') === LV_VER) { migrateShow_(); return; }
   withLock_(() => {
     const p = props_();
     if (p.getProperty('LV_VER') === LV_VER) return;
@@ -97,6 +98,20 @@ function migrateLevels_() {
       if (n >= 1 && n <= 6) { last.level = map[n]; setJSON_('LAST_SETTINGS', last); }
     }
     p.setProperty('LV_VER', LV_VER);
+  });
+  migrateShow_();
+}
+// 12月1日版（2）：〈出す〉の空らんは「先生の設定」になった。前の版では ○ と空らんが同じ意味だったので、○ を空らんにする（一度だけ）
+function migrateShow_() {
+  if (props_().getProperty('SHOW_VER') === SHOW_VER) return;
+  withLock_(() => {
+    const p = props_();
+    if (p.getProperty('SHOW_VER') === SHOW_VER) return;
+    const d = readConf_(), i = d.col('出す');
+    let changed = false;
+    if (i >= 0) d.rows.forEach(r => { const v = String(r[i]).trim(); if (v && yes_(v, true)) { r[i] = ''; changed = true; } });
+    if (changed) writeConf_(d);
+    p.setProperty('SHOW_VER', SHOW_VER);
   });
 }
 
@@ -185,14 +200,16 @@ function confRow_(d, r) {
   const c = d.col, mx = v => (v === '' ? '' : v);
   const md = r[c('習得した日')];
   return {
-    show: yes_(r[c('出す')], true), level: mx(num_(r[c('レベル')])),
+    show: yes_(r[c('出す')], true), pick: pickOf_(r[c('出す')]), level: mx(num_(r[c('レベル')])),
     auto: yes_(r[c('自動調整')], true), answer: ansKeyOf_(r[c('答え方')]),
     mastered: String(r[c('習得')]).trim() !== '' && yes_(r[c('習得')], false),
     mdate: md instanceof Date ? Utilities.formatDate(md, TZ, 'M月d日') : String(md || ''),
     best: num_(r[c('タイムアタック最高')]), last: num_(r[c('前回のレベル')])
   };
 }
-function blankConf_() { return { show: true, level: '', auto: true, answer: '', mastered: false, mdate: '', best: '', last: '' }; }
+// 〈出す〉：空らん＝先生の設定、○＝出す、×＝出さない
+function pickOf_(v) { const s = String(v == null ? '' : v).trim(); return !s ? '' : (yes_(s, true) ? 'on' : 'off'); }
+function blankConf_() { return { show: true, pick: '', level: '', auto: true, answer: '', mastered: false, mdate: '', best: '', last: '' }; }
 // ある生徒の、ジャンルごとの設定
 function confFor_(name) {
   const d = readConf_(), out = {};
@@ -596,7 +613,20 @@ function api_tGetConf(key, group) {
     const n = String(r[d.col('名前')]).trim();
     if (n && genreKeyOf_(r[d.col('ジャンル')]) === key) byName[n] = confRow_(d, r);
   });
-  return names.map(n => Object.assign({ name: n }, byName[n] || blankConf_()));
+  // 出すジャンル（ひとりずつ）は、ジャンルをまたいで決める
+  const picks = {};
+  d.rows.forEach(r => {
+    const n = String(r[d.col('名前')]).trim(), k = genreKeyOf_(r[d.col('ジャンル')]);
+    if (n && k) { picks[n] = picks[n] || {}; picks[n][k] = pickOf_(r[d.col('出す')]); }
+  });
+  return names.map(n => Object.assign({ name: n, gpick: gpickOf_(picks[n] || {}) }, byName[n] || blankConf_()));
+}
+// '' 先生の設定／'bou'／'ore'／'both'（index.html の gpickOf と同じ決まり）
+function gpickOf_(p) {
+  if (!GENRE_ORDER.some(k => p[k])) return '';
+  const g = GENRE_ORDER.filter(k => p[k] !== 'off');
+  if (!g.length) return '';
+  return g.length === GENRE_ORDER.length ? 'both' : g[0];
 }
 
 function api_tSaveConf(key, rows) {
@@ -608,11 +638,16 @@ function api_tSaveConf(key, rows) {
     (rows || []).forEach(r => {
       if (!r || !r.name) return;
       const patch = {
-        '出す': r.show ? '○' : '×', 'レベル': lv(r.level), '自動調整': r.auto ? '○' : '×',
+        'レベル': lv(r.level), '自動調整': r.auto ? '○' : '×',
         '答え方': ANS_NAME[ansKeyOf_(r.answer)] || ''
       };
       if (r.unmaster) { patch['習得'] = ''; patch['習得した日'] = ''; }
       patchConf_(d, String(r.name), key, patch);
+      // 出すジャンル：両方のジャンルの〈出す〉に書く（先生の設定なら空らん）
+      if (r.gpick !== undefined) {
+        const gp = ['bou', 'ore', 'both'].indexOf(r.gpick) >= 0 ? r.gpick : '';
+        GENRE_ORDER.forEach(g => patchConf_(d, String(r.name), g, { '出す': !gp ? '' : (gp === 'both' || gp === g ? '○' : '×') }));
+      }
     });
     writeConf_(d);
     return true;
