@@ -2183,25 +2183,30 @@ function MAPGEN_() {
     return { inner: h + lg, W: 800, H: yy + 26, MH: PH };
   }
 
-  /* ================= いちばんやさしい2つのレベル（○から見た方位だけ） =================
-   * レベル1：○のまわりの 4つの形が、それぞれ どの方位にあるか（北・東・南・西から選ぶ）
+  /* ================= いちばんやさしい2つのレベル（真ん中から見た方位だけ。道は出さない） =================
+   * レベル1：○のまわりの上下左右に 形が4つ。「○から見て、▲は どの方位？」が2問、「○から見て、北にあるのは どれ？」が2問
    * （三角は ▲ と書く。まちがえたときの「△ おしい」と まざらないように）
-   * レベル2：○から見て、○○の方位にあるのは どの形か（4つの形から選ぶ）
-   * 道や しせつは 出さない。地図のふちに 東西南北を書く */
+   * レベル2：家のまわりに しせつの絵と名前が4つ（少しずれた位置）。家から見た方位を3問。
+   * 4問めは「○○から見て、家は どの方位？」（見る場所を 家以外にする。レベル3への つなぎ）
+   * 地図のふちに 東西南北を書く */
   const CSH = [{ id: 'tri', ch: '▲', fill: '#ffd6a5' }, { id: 'sq', ch: '□', fill: '#bde0fe' }, { id: 'star', ch: '☆', fill: '#ffe680' }, { id: 'dia', ch: '◇', fill: '#c8f0c0' }];
   const CDIR = [{ k: 0, w: '{北|きた}', side: '{上|うえ}', v: [0, -1] }, { k: 2, w: '{東|ひがし}', side: '{右|みぎ}', v: [1, 0] },
     { k: 4, w: '{南|みなみ}', side: '{下|した}', v: [0, 1] }, { k: 6, w: '{西|にし}', side: '{左|ひだり}', v: [-1, 0] }];
-  const CC = { x: 400, y: 300 };
+  /** レベル2の しせつ（短い名前だけ） */
+  const CFAC = [['{小学校|しょうがっこう}', '#ffd6a5'], ['{公園|こうえん}', '#c8f0c0'], ['{銀行|ぎんこう}', '#bde0fe'], ['{病院|びょういん}', '#ffc9c9'],
+    ['{図書館|としょかん}', '#e5d4ff'], ['パン{屋|や}', '#ffe680'], ['{花屋|はなや}', '#ffd6e8'], ['{交番|こうばん}', '#cde7f0'],
+    ['{郵便局|ゆうびんきょく}', '#ffcfa8'], ['スーパー', '#d8f5a2'], ['{本屋|ほんや}', '#f0e0c0'], ['{駅|えき}', '#d0d8e8']];
+  const CC = { x: 400, y: 290 };
   function genCompass(level) {
-    const sh = shuffle(CSH);
+    const pool = level === 1 ? shuffle(CSH) : shuffle(CFAC).slice(0, 4).map(f => ({ id: CFAC.indexOf(f), name: f[0], fill: f[1] }));
     const items = CDIR.map((d, i) => {
       // レベル1は まっすぐ上下左右。レベル2は 少しずらして、きょりも かえる
-      const along = d.v[0] ? (level === 1 ? 250 : ri(170, 290)) : (level === 1 ? 175 : ri(120, 190));
+      const along = d.v[0] ? (level === 1 ? 250 : ri(175, 250)) : (level === 1 ? 175 : ri(140, 175));
       const off = level === 1 ? 0 : ri(-35, 35);
       const x = CC.x + d.v[0] * along + (d.v[0] ? 0 : off), y = CC.y + d.v[1] * along + (d.v[1] ? 0 : off);
-      return { shape: sh[i], dir: d, x: x, y: y };
+      return { shape: pool[i], dir: d, x: x, y: y };
     });
-    return { kind: 'compass', items: items };
+    return { kind: 'compass', level: level, items: items, order: level === 1 ? items.slice().sort((a, b) => CSH.indexOf(a.shape) - CSH.indexOf(b.shape)) : items.slice().sort((a, b) => a.shape.id - b.shape.id) };
   }
   function shapeSvg(s, x, y, r) {
     r = r || 30; const st = ' fill="' + s.fill + '" stroke="#111" stroke-width="3.5" stroke-linejoin="round"';
@@ -2211,35 +2216,55 @@ function MAPGEN_() {
     let p = ''; for (let k = 0; k < 10; k++) { const rr = k % 2 ? r * 0.45 : r * 1.1, a = Math.PI * k / 5; p += (x + rr * Math.sin(a)).toFixed(1) + ',' + (y - rr * Math.cos(a)).toFixed(1) + ' '; }
     return '<polygon points="' + p + '"' + st + '/>';
   }
+  /** レベル2の しせつの絵（家と まちがえないように、屋根の平らな たてもの）と名前。名前は 絵の下 */
+  function cFacSvg(s, x, y) {
+    let h = '<rect x="' + (x - 28) + '" y="' + (y - 24) + '" width="56" height="46" fill="' + s.fill + '" stroke="#111" stroke-width="3" stroke-linejoin="round"/>';
+    [[-17, -15], [5, -15], [-17, -3]].forEach(w => { h += '<rect x="' + (x + w[0]) + '" y="' + (y + w[1]) + '" width="12" height="9" fill="#fff" stroke="#111" stroke-width="1.8"/>'; });
+    h += '<rect x="' + (x + 4) + '" y="' + (y + 2) + '" width="14" height="20" fill="#fff" stroke="#111" stroke-width="2"/>';
+    return h + svgT(s.name, x, y + 58, { size: 21, anchor: 'middle', bold: true });
+  }
   function renderCompass(m) {
     let h = '<rect x="0" y="0" width="' + MW + '" height="' + MH + '" fill="#fff"/>';
-    h += '<circle cx="' + CC.x + '" cy="' + CC.y + '" r="30" fill="#fff" stroke="#111" stroke-width="4"/>';
-    m.items.forEach(it => { h += shapeSvg(it.shape, it.x, it.y); });
+    if (m.level === 1) {
+      h += '<circle cx="' + CC.x + '" cy="' + CC.y + '" r="30" fill="#fff" stroke="#111" stroke-width="4"/>';
+      m.items.forEach(it => { h += shapeSvg(it.shape, it.x, it.y); });
+    } else {
+      h += '<g transform="translate(' + CC.x + ',' + (CC.y - 4) + ') scale(1.7)">' + houseIcon(0, 0) + '</g>' + svgT(T.ie, CC.x, CC.y + 54, { size: 21, anchor: 'middle', bold: true });
+      m.items.forEach(it => { h += cFacSvg(it.shape, it.x, it.y); });
+    }
     h += edgeDirs(MW, MH, 0) + northMark(34, 34) + '<rect x="1" y="1" width="' + (MW - 2) + '" height="' + (MH - 2) + '" fill="none" stroke="#111" stroke-width="2"/>';
     return { inner: h, W: MW, H: MH, MH: MH };
   }
-  const C_HINT = { text: T.chizu + 'の{上|うえ}が{北|きた}、{右|みぎ}が{東|ひがし}、{下|した}が{南|みなみ}、{左|ひだり}が{西|にし}だよ。まず、○を さがそう。', ov: ovRing(CC, 42) };
   const C_KEY = T.chizu + 'の{上|うえ}が{北|きた}、{右|みぎ}が{東|ひがし}、{下|した}が{南|みなみ}、{左|ひだり}が{西|にし}だよ。';
+  const CNAME = it => it.shape.name || it.shape.ch;
   function compassQs(m, level) {
-    return shuffle(m.items).map(it => {
-      const ov = ovCompass(CC, false) + ovRing(it, 44);
-      if (level === 1) {
-        // 北・東・南・西の じゅんばんは いつも同じ
-        return { kind: 'cDir', type: 'choice', text: '○から' + T.miete + '、' + it.shape.ch + 'は どの{方位|ほうい}にあるかな？',
-          choices: CDIR.map(d => d.w), labels: CDIR.map(d => plain(d.w)), answer: CDIR.indexOf(it.dir),
-          why: CDIR.map(d => d === it.dir ? '' : dirWhy(angDiff(d.k * 45, it.dir.k * 45))),
-          pref: CDIR.map((d, i) => i).filter(i => CDIR[i] !== it.dir).sort((a, b) => angDiff(CDIR[b].k * 45, it.dir.k * 45) - angDiff(CDIR[a].k * 45, it.dir.k * 45)),
-          center: true, two: true,
-          explain: C_KEY + it.shape.ch + 'は ○の' + it.dir.side + 'にあるから、' + it.dir.w + 'だよ。', overlay: ov, hint: C_HINT };
-      }
-      const order = m.items.slice().sort((a, b) => CSH.indexOf(a.shape) - CSH.indexOf(b.shape));
-      return { kind: 'cWhat', type: 'choice', text: '○から' + T.miete + '、' + it.dir.w + 'にあるのは どれかな？',
-        choices: order.map(x => x.shape.ch), labels: order.map(x => x.shape.ch), answer: order.indexOf(it),
-        why: order.map(x => x === it ? '' : dirWhy(angDiff(x.dir.k * 45, it.dir.k * 45))),
-        pref: order.map((x, i) => i).filter(i => order[i] !== it).sort((a, b) => angDiff(order[b].dir.k * 45, it.dir.k * 45) - angDiff(order[a].dir.k * 45, it.dir.k * 45)),
-        center: true, two: true,
-        explain: it.dir.w + 'は ' + T.chizu + 'の' + it.dir.side + 'だよ。○の' + it.dir.side + 'にあるのは ' + it.shape.ch + 'だよ。', overlay: ov, hint: C_HINT };
-    });
+    const c0 = level === 1 ? '○' : T.ie, cr = level === 1 ? 42 : 48;
+    const hint = { text: C_KEY + 'まず、' + c0 + 'を さがそう。', ov: ovRing(CC, cr) };
+    const dirQ = (from, to, dir, side, fromName, toName, hn) => ({
+      kind: 'cDir', type: 'choice', text: fromName + 'から' + T.miete + '、' + toName + 'は どの{方位|ほうい}にあるかな？',
+      // 北・東・南・西の じゅんばんは いつも同じ
+      choices: CDIR.map(d => d.w), labels: CDIR.map(d => plain(d.w)), answer: CDIR.indexOf(dir),
+      why: CDIR.map(d => d === dir ? '' : dirWhy(angDiff(d.k * 45, dir.k * 45))),
+      pref: CDIR.map((d, i) => i).filter(i => CDIR[i] !== dir).sort((a, b) => angDiff(CDIR[b].k * 45, dir.k * 45) - angDiff(CDIR[a].k * 45, dir.k * 45)),
+      center: true, two: true,
+      explain: C_KEY + toName + 'は ' + fromName + 'の' + side + 'にあるから、' + dir.w + 'だよ。',
+      overlay: ovCompass(from, false) + ovRing(to, 44), hint: hn || hint });
+    const whatQ = it => ({
+      kind: 'cWhat', type: 'choice', text: c0 + 'から' + T.miete + '、' + it.dir.w + 'にあるのは どれかな？',
+      choices: m.order.map(CNAME), labels: m.order.map(x => plain(CNAME(x))), answer: m.order.indexOf(it),
+      why: m.order.map(x => x === it ? '' : dirWhy(angDiff(x.dir.k * 45, it.dir.k * 45))),
+      pref: m.order.map((x, i) => i).filter(i => m.order[i] !== it).sort((a, b) => angDiff(m.order[b].dir.k * 45, it.dir.k * 45) - angDiff(m.order[a].dir.k * 45, it.dir.k * 45)),
+      center: true, two: true,
+      explain: it.dir.w + 'は ' + T.chizu + 'の' + it.dir.side + 'だよ。' + c0 + 'の' + it.dir.side + 'にあるのは ' + CNAME(it) + 'だよ。',
+      overlay: ovCompass(CC, false) + ovRing(it, 44), hint: hint });
+    const its = shuffle(m.items);
+    const own = it => dirQ(CC, it, it.dir, it.dir.side, c0, CNAME(it));
+    if (level === 1) return [own(its[0]), own(its[1]), whatQ(its[2]), whatQ(its[3])];
+    // 4問め：しせつから見て、家は どの方位？（はんたいの方位）
+    const f = its[3], back = CDIR[(CDIR.indexOf(f.dir) + 2) % 4];
+    const q4 = dirQ(f, CC, back, back.side, CNAME(f), T.ie, { text: C_KEY + 'まず、' + CNAME(f) + 'を さがそう。' + CNAME(f) + 'に {立|た}ったつもりで {考|かんが}えてね。', ov: ovRing(f, 48) });
+    q4.kind = 'cFrom';
+    return [own(its[0]), whatQ(its[1]), own(its[2]), q4];
   }
 
   /* ================= レベルごとの内容（問題を作る部分と、先生画面の一覧で同じ定義を使う） ================= */
@@ -2259,12 +2284,12 @@ function MAPGEN_() {
     route2: '歩いた道（2本から・1回曲がる）', route3: '歩いた道（3本から・1回曲がる）', routeAny: '歩いた道（3本から）', routeZ: '歩いた道（3本から・2回曲がる）',
     sym: '地図の記号（表を見て選ぶ）', nearStn: '一番近い駅', nearStn2: '2番めに近い駅', legRead: '駅と駅のあいだの時間（読む）', legSum: '何駅か先までの時間（たし算）',
     stmt: '読み取れること（正しいのは）', stmtNeg: '読み取れること（正しくないのは）', cmp: '上り・下りのどちらが早いか＋時間', cmpWait: '上り・下りのどちらが早いか＋時間（待ち時間あり）',
-    cDir: '方位（○から見て、形はどの方位）', cWhat: '方位（○から見て、その方位にある形）',
+    cDir: '方位（真ん中から見て、どの方位）', cWhat: '方位（真ん中から見て、その方位にあるもの）', cFrom: '方位（しせつから見て、家はどの方位）',
     pCount: 'マークを数える', pSum: 'コースの時間（たし算）', pCmp: 'AとBのどちらが早いか', pCmpDiff: 'どちらが早いか＋時間のちがい', pStmt: '読み取れること（正しいのは）'
   };
   /** まちがいの型の もとになる ことば（問題の種類ごと） */
   const KIND_SHORT = {
-    cDir: '方位', cWhat: '方位', dir4: '方位', dir8: '方位', nearStop: '近いバス停', nearOf: '近いしせつ', ahead1: 'バス停の順番', ahead: 'バス停の順番', lr: '右・左',
+    cDir: '方位', cWhat: '方位', cFrom: '方位', dir4: '方位', dir8: '方位', nearStop: '近いバス停', nearOf: '近いしせつ', ahead1: 'バス停の順番', ahead: 'バス停の順番', lr: '右・左',
     timeRead: '時間の読み取り', timeCalc: '時間の計算', cloze1: '説明文', cloze2: '説明文', cloze3: '説明文', cloze4: '説明文',
     count1: '数える', countAll: '数える', shelter: '近いひなん場所', route2: '道じゅん', route3: '道じゅん', routeAny: '道じゅん', routeZ: '道じゅん',
     sym: '記号', nearStn: '近い駅', nearStn2: '近い駅', legRead: '時間の読み取り', legSum: '時間の計算', stmt: '文の読み取り', stmtNeg: '文の読み取り',
@@ -2277,12 +2302,12 @@ function MAPGEN_() {
     board: { 1: ['dir4', 'timeRead', 'nearStop', 'cloze1'], 2: ['dir4', 'timeRead', 'nearStop', 'cloze2'], 3: ['dir8', 'timeCalc', 'ahead', 'cloze3'], 4: ['dir8', 'timeCalc', 'ahead', 'cloze4'] },
     train: { 1: ['sym', 'nearStn', 'dir4', 'legRead'], 2: ['dir4', 'nearStn', 'stmt', 'legSum'], 3: ['dir8', 'nearStn', 'stmt', 'cmp'], 4: ['dir8', 'nearStn2', 'stmtNeg', 'cmpWait'] }
   };
-  /** レベル1・2は ジャンルに かかわらず 同じ（○から見た方位）。レベル3〜6は、前の版のレベル1〜4（PLAN の 1〜4） */
-  const PLAN_C = { 1: ['cDir', 'cDir', 'cDir', 'cDir'], 2: ['cWhat', 'cWhat', 'cWhat', 'cWhat'] };
+  /** レベル1・2は ジャンルに かかわらず 同じ（真ん中から見た方位）。レベル3〜6は、前の版のレベル1〜4（PLAN の 1〜4） */
+  const PLAN_C = { 1: ['cDir', 'cDir', 'cWhat', 'cWhat'], 2: ['cDir', 'cWhat', 'cDir', 'cFrom'] };
   function planOf(genre, level) { return level <= 2 ? PLAN_C[level] : PLAN[genre][level - 2]; }
   const LEVEL_NOTE = {
-    1: 'いちばんやさしい。道やしせつはなく、○のまわりに形が4つだけ。「○から見て、▲はどの方位？」を北・東・南・西から選ぶ（4択）。ふちに東西南北。ヒントあり。ジャンルに関係なく同じ',
-    2: '○のまわりに形が4つ（少しずれた位置）。「○から見て、北にあるのはどれ？」を形から選ぶ（4択）。ふちに東西南北。ヒントあり。ジャンルに関係なく同じ',
+    1: 'いちばんやさしい。道やしせつはなく、○のまわりの上下左右に形が4つだけ。「○から見て、▲はどの方位？」（北・東・南・西から選ぶ）が2問、「○から見て、北にあるのはどれ？」（形から選ぶ）が2問。4択。ふちに東西南北。ヒントあり。ジャンルに関係なく同じ',
+    2: '家のまわりに、しせつの絵と名前が4つ（道はない）。「家から見て、パン屋はどの方位？」「家から見て、北にあるのはどれ？」が3問。4問めは「学校から見て、家はどの方位？」（見る場所が家以外）。4択。ふちに東西南北。ヒントあり。ジャンルに関係なく同じ',
     3: '地図はせまく、ふちに東西南北を書く。ヒントボタンあり。右・左の問題は出ない。答え方が「レベルにあわせる」のときは、すべて4択',
     4: '4方位。地図はふつうの広さ。答え方が「レベルにあわせる」のときは、4択と数を入れる問題',
     5: '8方位。バス停やしせつが増える。計算や文を読む問題が入る',

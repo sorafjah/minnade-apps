@@ -1514,7 +1514,7 @@ const HELP_T = '' +
   '<li>終わったあと「同じ設定でもう一度 受付を始める」を押すと、結果の画面で待っていた生徒は自動で次の回に入ります。</li>' +
   '<li>記録は、スプレッドシートの「記録」タブ（1問・1回答ごと）と「まとめ」タブ（1回・1人ごと）で見ます。</li></ol>' +
   '<h3>レベル</h3><ul>' +
-  '<li>レベルは1〜6です。レベル1・2は、道やしせつのない絵で「○から見た方位」だけを答えます（ジャンルに関係なく同じ）。レベル3は、地図がせまく、地図のふちに東西南北が書いてあります。レベル1〜3では、生徒の画面に「ヒントを見る」ボタンが出ます（ヒントは答えそのものは見せません）。</li>' +
+  '<li>レベルは1〜6です。レベル1・2は、道のない絵で「真ん中から見た方位」だけを答えます（ジャンルに関係なく同じ）。レベル1は○のまわりの形、レベル2は家のまわりのしせつで、レベル2の4問めは「しせつから見て、家はどの方位？」です。レベル3は、地図がせまく、地図のふちに東西南北が書いてあります。レベル1〜3では、生徒の画面に「ヒントを見る」ボタンが出ます（ヒントは答えそのものは見せません）。</li>' +
   '<li>「おまかせ」で地図ごとにジャンルが変わっても、同じレベルならむずかしさがそろうように、ジャンルごとに問題の条件を変えています。くわしくは、受付の前の画面の「レベルごとの内容」を見てください。</li>' +
   '<li>ひとりずつでは、つづけて○問正解で1つ上がり、つづけて○問まちがえると1つ下がります（つぎの地図から）。生徒の画面には、レベルの上下は出ません。生徒ごとのジャンル、開始・最低・最高レベル、自動上下は「生徒ごとの設定」で変えられます。</li></ul>' +
   '<h3>答え方</h3><ul>' +
@@ -1624,9 +1624,12 @@ function syncStart(r) {
 /** 選んでいるレベルの内容（ジャンルごとの4問） */
 function levelDetailHtml(lv) {
   const l = MG.levelTable().find(x => x.level === +lv); if (!l) return '';
-  return '<table class="lvtable"><tr><th colspan="' + l.genres.length + '">レベル' + l.level + '：' + esc(l.note) + '</th></tr><tr>' +
-    l.genres.map(g => H('th', '', esc(g.name))).join('') + '</tr><tr>' +
-    l.genres.map(g => H('td', '', '<ol>' + g.items.map(x => '<li>' + esc(x) + '</li>').join('') + '</ol>')).join('') + '</tr></table>';
+  // どのジャンルも同じ問題のレベル（1・2）は、1列にまとめる
+  const same = l.genres.every(g => g.items.join() === l.genres[0].items.join());
+  const gs = same ? [{ name: 'どのジャンルも同じ', items: l.genres[0].items }] : l.genres;
+  return '<table class="lvtable"><tr><th colspan="' + gs.length + '" style="white-space:normal">レベル' + l.level + '：' + esc(l.note) + '</th></tr><tr>' +
+    gs.map(g => H('th', '', esc(g.name))).join('') + '</tr><tr>' +
+    gs.map(g => H('td', '', '<ol>' + g.items.map(x => '<li>' + esc(x) + '</li>').join('') + '</ol>')).join('') + '</tr></table>';
 }
 function levelTableHtml() {
   const tb = MG.levelTable();
