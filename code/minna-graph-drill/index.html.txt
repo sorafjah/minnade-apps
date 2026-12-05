@@ -59,6 +59,13 @@ button:disabled{cursor:default}
 .cv.cnt .gl{stroke:#b4c6d6}
 .cv .axl{stroke:#37474f;stroke-width:2.5}
 .cv .ax{font-size:15px;fill:#37474f;text-anchor:end;font-weight:700}
+.cv .ax.tk{fill:#c0571b;font-size:13px}
+.guide .gchart{margin:6px auto 4px;max-width:520px}
+.ana td.c{text-align:center;font-size:14px;white-space:nowrap}
+.ana td.lo{background:#fde7e4}
+.ana td.mid{background:#fff4dc}
+.ana td.hi{background:#e3f4e8}
+.ana-ctl{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0}
 .cv .bar{fill:#9ecbea;stroke:#37474f;stroke-width:2}
 .cv .bar.hi{fill:#f3bd7a}
 .cv .ln{fill:none;stroke:#37474f;stroke-width:2.5;stroke-linejoin:round}
@@ -496,6 +503,10 @@ table.mt td{padding:7px 6px;border-bottom:1px solid #edf1f5;vertical-align:middl
       <div class="t-row"><span class="t-name">生徒画面の文字</span>
         <div class="seg" data-key="kana"><button data-val="ruby">漢字＋ふりがな</button><button data-val="hira">ひらがなだけ</button></div>
       </div>
+      <div class="t-row m-self"><span class="t-name">説明と練習</span>
+        <div class="seg" data-key="intro"><button data-val="first">はじめてだけ</button><button data-val="every">そのレベルに入るたび</button><button data-val="off">出さない</button></div>
+        <p class="note">「以上・以下」「1目もりが2・5」のレベルに入るとき、短い説明と練習2問を出します（練習は「記録」タブに出し方「れんしゅう」で残り、レベルの上下には数えません）。「はじめてだけ」は、生徒ごと・端末ごとに1回です。説明を見ているあいだは、残り時間がへりません。</p>
+      </div>
       <div class="t-row"><span class="t-name">生徒の使い方の説明</span>
         <div class="seg" data-key="guide"><button data-val="first">はじめて使う端末だけ</button><button data-val="every">毎回出す</button></div>
       </div>
@@ -586,6 +597,7 @@ window.GENRE_ORDER = ['bou', 'ore'];
   function uniqTop(arr) { var s = arr.slice().sort(function (a, b) { return b - a; }); return s.length < 2 || s[0] !== s[1]; }
   function uniqBottom(arr) { var s = arr.slice().sort(function (a, b) { return a - b; }); return s.length < 2 || s[0] !== s[1]; }
   window.GUTIL = { rint: rint, shuffle: shuffle, plain: plain, ansText: function (v) { return String(v); }, fallback: 0 };
+  window.GUTIL.chart = function (m, o) { return chartHtml(m, o); };
 
   /* ==================== グラフと表を かく ==================== */
   var W = 640, H = 300, PL = 56, PR = 18, PT = 26, PB = 16;
@@ -604,6 +616,7 @@ window.GENRE_ORDER = ['bou', 'ore'];
       var major = ((v - m.lo) % m.lab) === 0, yy = Y(v);
       s += '<line x1="' + PL + '" y1="' + yy + '" x2="' + (W - PR) + '" y2="' + yy + '" class="gl' + (major ? ' major' : '') + '"/>';
       if (major) s += '<text x="' + (PL - 12) + '" y="' + (+yy + 5) + '" class="ax">' + v + '</text>';
+      else if (o.tickNums) s += '<text x="' + (PL - 12) + '" y="' + (+yy + 5) + '" class="ax tk">' + v + '</text>';
     }
     s += '<line x1="' + PL + '" y1="' + PT + '" x2="' + PL + '" y2="' + (PT + ph) + '" class="axl"/>';
     s += '<line x1="' + PL + '" y1="' + (PT + ph) + '" x2="' + (W - PR) + '" y2="' + (PT + ph) + '" class="axl"/>';
@@ -611,6 +624,8 @@ window.GENRE_ORDER = ['bou', 'ore'];
     // ちがいの問題では、はみ出た部分の色が目立つように、ぼうの色はかえない
     var fillMark = cut && cut.color ? {} : mark;
     (o.nums || []).forEach(function (i) { nums[i] = 1; });
+    // 「○以上」「○以下」の線
+    if (o.line != null) s += '<line x1="' + PL + '" y1="' + Y(o.line) + '" x2="' + (W - PR) + '" y2="' + Y(o.line) + '" class="cut"/>';
     // 点線（短いほうの高さ）
     if (cut) s += '<line x1="' + PL + '" y1="' + Y(cut.lo) + '" x2="' + (W - PR) + '" y2="' + Y(cut.lo) + '" class="cut"/>';
     // はみ出た部分を数えるための番号（1, 2, 3 …）
@@ -681,6 +696,11 @@ window.GENRE_ORDER = ['bou', 'ore'];
     var hi = [], seg = null, val = false;
     if (o.explain) { val = true; hi = q.hi || []; seg = q.seg || null; }
     else if (o.help || q.cut) { hi = q.hi || []; }
+    // 以上・以下のヒントは線だけ（どれが入るかに色をつけると、答えが分かってしまうため）
+    var line = (o.explain || o.help) && q.line != null ? q.line : null;
+    if (o.help && q.line != null) hi = [];
+    // 1目もりが1でないグラフは、ヒント・答えあわせで目もりの数字を出す
+    var tickNums = (o.explain || o.help) && q.m && q.m.step > 1;
     var cut = q.cut || null, cutNums = false, nums = [];
     // ヒント・答えあわせ：はみ出た部分に色と番号、マスに番号
     if (o.explain || o.help) {
@@ -690,7 +710,7 @@ window.GENRE_ORDER = ['bou', 'ore'];
     }
     var h = '<div class="gtitle">' + q.m.title + '</div>';
     if (q.m.table) h += tableHtml(q.m, { hi: hi });
-    if (q.m.chart) h += chartHtml(q.m, { hi: hi, seg: seg, val: val, cut: cut, cutNums: cutNums, nums: nums });
+    if (q.m.chart) h += chartHtml(q.m, { hi: hi, seg: seg, val: val, cut: cut, cutNums: cutNums, nums: nums, line: line, tickNums: tickNums });
     if (o.explain && q.exp) h += '<div class="gexp">' + q.exp + '</div>';
     return h;
   }
@@ -797,9 +817,9 @@ window.GENRE_ORDER = ['bou', 'ore'];
     { chart: true, n: 3, step: 1, ticks: 10, kinds: ['diffB'], hint: true, dmin: 2, dmax: 7, t: 'ちがい②：点線から上の目もりを数える（項目3つ・点線だけ・ヒントあり）' },
     { chart: true, n: 4, step: 1, ticks: 10, kinds: ['diffC'], hint: true, dmin: 2, dmax: 9, t: 'ちがい③：順番に聞く（①Aは何人 ②Bは何人 ③何人多い の3問ひと組。答えあわせで「8−5＝3」と式を見せる）' },
     { chart: true, n: 5, step: 1, ticks: 10, kinds: ['sum', 'diff'], t: '2つを合わせる・ちがいを答える（いきなり聞く・1目もり1・項目5つ）' },
-    { chart: true, n: 5, step: 1, ticks: 10, kinds: ['more', 'less'], t: '「○人以上」「○人以下」のものはいくつ（1目もり1・項目5つ）' },
-    { chart: true, n: 5, step: 2, ticks: 9, kinds: ['read', 'diff'], t: '1目もりが2のグラフ（値を読む・ちがい）' },
-    { chart: true, n: 6, step: 5, ticks: 9, kinds: ['read', 'sum', 'more'], t: '1目もりが5のグラフ（値を読む・合わせる・以上）' }
+    { chart: true, n: 5, step: 1, ticks: 10, kinds: ['more', 'less'], intro: 'ijou', t: '「○人以上」「○人以下」のものはいくつ（1目もり1・項目5つ）' },
+    { chart: true, n: 5, step: 2, ticks: 9, kinds: ['read', 'diff'], intro: 'memori', t: '1目もりが2のグラフ（値を読む・ちがい）' },
+    { chart: true, n: 6, step: 5, ticks: 9, kinds: ['read', 'sum', 'more'], intro: 'memori', t: '1目もりが5のグラフ（値を読む・合わせる・以上）' }
   ];
 
   function bouModel(cfg) {
@@ -986,6 +1006,7 @@ window.GENRE_ORDER = ['bou', 'ore'];
       q.prompt = fmt(more ? th.tMore : th.tLess, th2);
       q.answerText = cnt + th.countUnit;
       q.hi = items.map(function (x, k) { return more ? (x.value >= th2 ? k : -1) : (x.value <= th2 ? k : -1); }).filter(function (k) { return k >= 0; });
+      q.line = th2;
       q.exp = th2 + plain(m.unit) + (more ? '{以上|いじょう}' : '{以下|いか}') + 'の ものは ' + cnt + plain(th.countUnit) + 'だよ（ちょうど ' + th2 + plain(m.unit) + 'の ものも {入|はい}るよ）。';
       cands.push({ v: more ? gt : lt, type: 'ちょうどの数を入れわすれた', text: (more ? gt : lt) + th.countUnit });
       cands.push({ v: more ? le : ge, type: '以上と以下の取りちがえ', text: (more ? le : ge) + th.countUnit });
@@ -1075,8 +1096,8 @@ window.GENRE_ORDER = ['bou', 'ore'];
     { theme: 'week', chart: true, n: 7, step: 1, kinds: ['diffC'], hint: true, dmin: 2, dmax: 10, t: 'ちがい③：順番に聞く（①Aの日は何度 ②Bの日は何度 ③ちがいは何度 の3問ひと組。答えあわせで式を見せる）' },
     { theme: 'week', chart: true, n: 7, step: 1, kinds: ['diff'], t: '2つの日の気温のちがい（いきなり聞く・1週間・1目もり1度）' },
     { theme: 'week', chart: true, n: 7, step: 1, kinds: ['up', 'down'], t: '一番上がった・下がったのはいつからいつの間（1週間）' },
-    { theme: 'day', chart: true, n: 10, step: 1, kinds: ['read', 'more'], t: '1日の気温（10この点）。値を読む／「○度以上」は何回' },
-    { theme: 'month', chart: true, n: 12, step: 2, kinds: ['read', 'diff', 'up'], t: '月ごとの平均気温（12か月・1目もり2度）。値を読む・ちがい・一番上がった月' }
+    { theme: 'day', chart: true, n: 10, step: 1, kinds: ['read', 'more'], intro: 'ijou', t: '1日の気温（10この点）。値を読む／「○度以上」は何回' },
+    { theme: 'month', chart: true, n: 12, step: 2, kinds: ['read', 'diff', 'up'], intro: 'memori', t: '月ごとの平均気温（12か月・1目もり2度）。値を読む・ちがい・一番上がった月' }
   ];
 
   function oreModel(cfg) {
@@ -1202,6 +1223,7 @@ window.GENRE_ORDER = ['bou', 'ore'];
       q.prompt = fmt(th.tCount, t2);
       q.answerText = ge + th.countUnit;
       q.hi = items.map(function (x, k) { return x.value >= t2 ? k : -1; }).filter(function (k) { return k >= 0; });
+      q.line = t2;
       q.exp = t2 + '{度|ど}の {線|せん}より {上|うえ}か、{線|せん}の {上|うえ}に ある {点|てん}は ' + ge + plain(th.countUnit) + 'だよ。';
       cands.push({ v: gt, type: 'ちょうどの数を入れわすれた', text: gt + th.countUnit });
       cands.push({ v: le, type: '以上と以下の取りちがえ', text: le + th.countUnit });
@@ -1239,6 +1261,8 @@ window.GENRE_ORDER = ['bou', 'ore'];
       return '{点線|てんせん}から {上|うえ}の いろの ところを、1、2、3 と {数|かぞ}えてね。';
     }
     if (q.kind === 'diffC') return 'いろの ついた ところを ゆびで さして、{目|め}もりを {読|よ}んでね。';
+    if (q.kind === 'more' || q.kind === 'less') return '{点線|てんせん}を {見|み}てね。{点線|てんせん}に ちょうど とどいている ものも {入|はい}るよ。' + (q.kind === 'more' ? '{点線|てんせん}と おなじか、それより {上|うえ}に ある ものを {数|かぞ}えてね。' : '{点線|てんせん}と おなじか、それより {下|した}に ある ものを {数|かぞ}えてね。');
+    if (q.m && q.m.chart && q.m.step > 1) return '1{目|め}もりは ' + q.m.step + ' だよ。{目|め}もりの よこに {出|で}た {数字|すうじ}を {見|み}ながら {読|よ}んでね。';
     if (q.kind === 'cmp') return 'マスの {数|かず}を くらべてね。{多|おお}い ほうが {高|たか}く なるよ。';
     if (q.m && q.m.blocks) return 'いろの ついた ぼうの マスを、1つずつ {数|かぞ}えてね。';
     if (q.g === 'bou') {
@@ -1253,7 +1277,7 @@ window.GENRE_ORDER = ['bou', 'ore'];
 
   window.GENRES.bou = {
     key: 'bou', name: '棒グラフ', nameS: '{棒|ぼう}グラフ',
-    levels: BOU_LV.map(function (c) { return { t: c.t, easy: !!c.easy, hint: !!(c.easy || c.hint) }; }),
+    levels: BOU_LV.map(function (c) { return { t: c.t, easy: !!c.easy, hint: !!(c.easy || c.hint), intro: c.intro || '', step: c.step || 1 }; }),
     make: bouMake,
     choices: function (q, n) { return assemble(q, q.allCands, n); },
     judge: judge,
@@ -1265,7 +1289,7 @@ window.GENRE_ORDER = ['bou', 'ore'];
   };
   window.GENRES.ore = {
     key: 'ore', name: '折れ線グラフ', nameS: '{折|お}れ{線|せん}グラフ',
-    levels: ORE_LV.map(function (c) { return { t: c.t, easy: !!c.easy, hint: !!(c.easy || c.hint) }; }),
+    levels: ORE_LV.map(function (c) { return { t: c.t, easy: !!c.easy, hint: !!(c.easy || c.hint), intro: c.intro || '', step: c.step || 1 }; }),
     make: oreMake,
     choices: function (q, n) { return assemble(q, q.allCands, n); },
     judge: judge,
@@ -1423,6 +1447,8 @@ function buildSet(key, level, n) {
   }
   return out;
 }
+// 1目もりの大きさ（グラフを出した問題だけ。表だけの問題は空らん）
+function stepOf(q) { return q && q.m && q.m.chart ? (q.m.step || 1) : ''; }
 function howName(k) { return k === 0 ? '記述' : k + '択'; }
 function ansName(k) { return k === 'input' ? '記述' : k === 'two' ? '2択' : '4択'; }
 function gname(k) { return GENRES[k] ? GENRES[k].name : k; }
@@ -1469,7 +1495,7 @@ function drawGuide() {
   var conv = t ? function (s) { return s; } : R;
   var dots = '';
   for (var k = 0; k < n; k++) dots += '<i class="' + (k === GUIDE.i ? 'on' : '') + '"></i>';
-  var html = '<h2>' + conv(p.title) + '</h2><div class="gtext">' + conv(p.text) + '</div>' + (p.pic ? '<div class="gpic">' + conv(p.pic) + '</div>' : '') +
+  var html = '<h2>' + conv(p.title) + '</h2><div class="gtext">' + conv(p.text) + '</div>' + (p.chart ? '<div class="gchart">' + conv(p.chart) + '</div>' : '') + (p.pic ? '<div class="gpic">' + conv(p.pic) + '</div>' : '') +
     '<div class="gnav"><button class="ghost" data-g="skip">' + (t ? '閉じる' : (last ? 'とじる' : 'とばす')) + '</button><span class="gdots">' + dots + '</span>' +
     (last ? '<button class="primary" data-g="close" style="font-size:19px;min-height:50px">' + (t ? '閉じる' : 'はじめる') + '</button>' : '<button class="primary" data-g="next" style="font-size:19px;min-height:50px">つぎへ</button>') + '</div>';
   var g = $('guide');
@@ -1489,7 +1515,7 @@ function GUIDE_OPEN() { return !$('guideBg').classList.contains('hidden'); }
 var DEMO = (function () {
   var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
   var clone = function (o) { return o == null ? o : JSON.parse(JSON.stringify(o)); };
-  var DEF = { mode: 'all', genres: ['bou'], level: 3, levelMode: 'all', count: 4, minutes: 10, order: 'seq', answer: 'four', autoLv: true, up: 3, down: 2, master: 20, sometimes: true, rate: 20, ta: true, taSec: 60, next: true, flagN: 3, sound: true, kana: 'ruby', guide: 'first', join: 'roster', roster: '1組', useCode: false };
+  var DEF = { mode: 'all', genres: ['bou'], level: 3, levelMode: 'all', count: 4, minutes: 10, order: 'seq', answer: 'four', autoLv: true, up: 3, down: 2, master: 20, sometimes: true, rate: 20, ta: true, taSec: 60, next: true, flagN: 3, sound: true, kana: 'ruby', guide: 'first', intro: 'first', join: 'roster', roster: '1組', useCode: false };
   var ROSTERS = [{ title: '1組', names: ['あおやま', 'いしかわ', 'うちだ', 'えのもと', 'おかの'] }, { title: '2組', names: ['きむら', 'くどう', 'さとう'] }];
   var S = { round: null, mem: [], st: {}, seen: {}, sets: {}, prevMem: [], last: clone(DEF), guests: {}, conf: {}, logs: [], sums: [], timer: null, seenIds: {} };
   function blank() { return { show: true, pick: '', level: '', auto: true, answer: '', mastered: false, mdate: '', best: '', last: '' }; }
@@ -1548,7 +1574,7 @@ var DEMO = (function () {
       var k = key(it.roundId, it.name), st = S.st[k] || (S.st[k] = { ans: {}, snap: null, done: false });
       if (it.kind === 'answer') {
         if (it.mode === 'all') { if (st.ans[it.qi]) return; st.ans[it.qi] = [it.pickIdx, it.ok ? 1 : 0, it.ml || '', it.pick || '']; }
-        S.logs.push({ name: it.name, genre: gname(it.genre), ml: it.ml || '' });
+        S.logs.push({ name: it.name, genre: gname(it.genre), ml: it.ml || '', kind: it.kindName || '', ok: it.na ? -1 : (it.ok ? 1 : 0), at: it.at || Date.now(), step: it.step || '', src: it.src || '' });
       } else if (it.kind === 'snap') st.snap = it.snap;
       else if (it.kind === 'finish') {
         st.done = true;
@@ -1720,7 +1746,8 @@ var DEMO = (function () {
       var by = {};
       S.logs.forEach(function (l) { if (!l.ml) return; var k = l.name + '｜' + l.genre; by[k] = by[k] || {}; by[k][l.ml] = (by[k][l.ml] || 0) + 1; });
       var mist = Object.keys(by).map(function (k) { var items = Object.keys(by[k]).map(function (t) { return [t, by[k][t]]; }).sort(function (a, b) { return b[1] - a[1]; }); var p = k.split('｜'); return { name: p[0], genre: p[1], total: items.reduce(function (a, b) { return a + b[1]; }, 0), items: items }; });
-      return { sums: S.sums.slice().reverse(), mist: mist };
+      var rows = S.logs.filter(function (l) { return l.ok >= 0; }).map(function (l) { return [l.name, l.genre, l.kind, l.ok, l.at, String(l.step), l.src]; });
+      return { sums: S.sums.slice().reverse(), mist: mist, rows: rows };
     }
   };
   return {
@@ -2046,7 +2073,7 @@ function recordAll(ok, pick, pickIdx, ml, na) {
   outPush({
     id: uid(), kind: 'answer', at: Date.now(), roundId: me.roundId, name: me.name, mode: 'all', genre: q.g, level: q.level, qi: ST.qi,
     q: q.text, kindName: kindName(q), correct: q.answerP, pick: pick, pickIdx: pickIdx, ok: !!ok, ml: ml || '', na: !!na,
-    how: howName(ST.ch ? ST.ch.length : 0), src: 'みんなで', sec: Math.round((Date.now() - ST.qStart) / 1000)
+    how: howName(ST.ch ? ST.ch.length : 0), src: 'みんなで', sec: Math.round((Date.now() - ST.qStart) / 1000), step: stepOf(q)
   });
   flushOutbox();
 }
@@ -2172,6 +2199,8 @@ function chooseGenre() {
 function nextSelf() {
   if (D.finished) return;
   if (D.timeUp || D.ended) { finishSelf(); return; }
+  if (D.prac && D.prac.left > 0) { askSelf(D.prac.key, D.prac.lv, 'れんしゅう'); return; }
+  if (D.prac) { D.prac = null; banner('れんしゅう おわり！<br>ここから つづきだよ', 1600); }
   if (D.ta) {
     if (D.ta.over) return;
     askSelf(D.ta.key, topLv(D.ta.key), 'タイムアタック');
@@ -2183,15 +2212,80 @@ function nextSelf() {
   var lv = c.src === 'たまに' ? topLv(c.key) : g.level;
   if (c.src === 'ふつう' && D.cur && D.cur !== c.key && D.count > 0 && ST.round.order !== 'mix') banner('ここから<br>' + GENRES[c.key].nameS + 'の もんだいだよ', 1800);
   if (c.src === 'ふつう') D.cur = c.key;
+  if (c.src === 'ふつう' && needIntro(c.key, lv)) { openIntro(c.key, lv); return; }
   askSelf(c.key, lv, c.src);
 }
 function askSelf(key, lv, src) {
   var g = initG(key), G = GENRES[key];
   var q = G.make(lv, g.prev);
+  // 練習は、説明したことの問題にする（以上・以下 → 以上・以下の問題、1目もり → 値を読む問題）
+  if (src === 'れんしゅう' && D.prac) {
+    var want = D.prac.intro === 'ijou' ? ['more', 'less'] : ['read'];
+    for (var t = 0; t < 30 && want.indexOf(q.kind) < 0; t++) q = G.make(lv, g.prev);
+  }
   g.prev = q;
   var k = choiceCount(q, ansModeOf(key));
   D.src = src;
   showQuestion(q, k ? G.choices(q, k) : null);
+}
+
+/* --- 説明と練習（以上・以下、1目もりが2・5のレベルに入るとき） --- */
+var INTRO_KEY = 'minna-graph-intro-v1';
+function introOf(key, lv) { var L = GENRES[key].levels[lv - 1]; return L && L.intro ? L.intro : ''; }
+function introId(key, lv) { var L = GENRES[key].levels[lv - 1]; return key + '-' + L.intro + (L.intro === 'memori' ? L.step : ''); }
+function needIntro(key, lv) {
+  var rd = ST.round, it = introOf(key, lv);
+  if (!it || rd.intro === 'off' || (D.ta)) return false;
+  var id = introId(key, lv);
+  if (rd.intro === 'every') { D.introLast = D.introLast || {}; return D.introLast[key] !== lv; }
+  var seen = lsGet(INTRO_KEY) || {};
+  return !(seen[me.name] && seen[me.name][id]);
+}
+function markIntro(key, lv) {
+  D.introLast = D.introLast || {}; D.introLast[key] = lv;
+  var seen = lsGet(INTRO_KEY) || {}, id = introId(key, lv);
+  seen[me.name] = seen[me.name] || {}; seen[me.name][id] = 1;
+  lsSet(INTRO_KEY, seen);
+}
+function openIntro(key, lv) {
+  markIntro(key, lv);
+  var t0 = Date.now(), it = introOf(key, lv);
+  openGuide(introPages(key, lv), false, function () {
+    if (D.endAt) { D.endAt += Date.now() - t0; saveSelf(); }   // 説明を見ているあいだは、時間をへらさない
+    D.prac = { key: key, lv: lv, intro: it, left: 2 };
+    askSelf(key, lv, 'れんしゅう');
+  });
+}
+function introChart(type, vals, step, lab, unit, names, o) {
+  var mx = Math.max.apply(null, vals), hi = Math.ceil((mx + step) / lab) * lab;
+  var m = { type: type, items: vals.map(function (v, i) { return { name: names[i], value: v }; }), lo: 0, hi: hi, step: step, lab: lab, unit: unit, blocks: false };
+  return GUTIL.chart(m, o || {});
+}
+function introPages(key, lv) {
+  var L = GENRES[key].levels[lv - 1], bar = key === 'bou', pr = [];
+  var practice = { title: 'れんしゅう', text: 'つぎは れんしゅうの {問題|もんだい}を 2つ やるよ。こまったら「ヒント」を おしてね。', pic: '<span class="hb">ヒント</span>' };
+  if (L.intro === 'ijou') {
+    if (bar) {
+      var nm = ['あか', 'あお', 'きいろ', 'みどり', 'しろ'], vs = [3, 5, 7, 4, 6];
+      pr.push({ title: '「{以上|いじょう}」って なあに？', text: '「5{人|にん}{以上|いじょう}」は、5{人|にん}と おなじか、5{人|にん}より {多|おお}い ことだよ。<b>ちょうど 5{人|にん}も {入|はい}るよ。</b>',
+        chart: introChart('bar', vs, 1, 5, '{人|にん}', nm, { line: 5, hi: [1, 2, 4], val: true }) });
+      pr.push({ title: '「{以下|いか}」って なあに？', text: '「5{人|にん}{以下|いか}」は、5{人|にん}と おなじか、5{人|にん}より {少|すく}ない ことだよ。<b>ちょうど 5{人|にん}も {入|はい}るよ。</b>',
+        chart: introChart('bar', vs, 1, 5, '{人|にん}', nm, { line: 5, hi: [0, 1, 3], val: true }) });
+    } else {
+      var hr = ['6{時|じ}', '8{時|じ}', '10{時|じ}', '12{時|じ}', '14{時|じ}', '16{時|じ}'], tv = [17, 19, 20, 23, 22, 18];
+      pr.push({ title: '「{以上|いじょう}」って なあに？', text: '「20{度|ど}{以上|いじょう}」は、20{度|ど}と おなじか、20{度|ど}より {高|たか}い ことだよ。<b>{線|せん}の {上|うえ}に ちょうど のっている {点|てん}も {入|はい}るよ。</b>',
+        chart: introChart('line', tv, 1, 5, '{度|ど}', hr, { line: 20, hi: [2, 3, 4], val: true }) });
+    }
+  } else if (L.intro === 'memori') {
+    var st = L.step, n10 = 10 / st, names = bar ? ['1{組|くみ}', '2{組|くみ}', '3{組|くみ}'] : ['1{月|がつ}', '2{月|がつ}', '3{月|がつ}'];
+    var ex = st * 3, vals = bar ? [st * 2, ex, st * 5] : [st * 2, ex, st * 4], unit = bar ? '{人|にん}' : '{度|ど}';
+    pr.push({ title: '1{目|め}もりは いくつ？', text: 'グラフを {読|よ}む {前|まえ}に、1{目|め}もりが いくつかを たしかめてね。0から 10までが ' + n10 + 'つに {分|わ}かれているね。だから <b>1{目|め}もりは ' + st + '</b> だよ。',
+      chart: introChart(bar ? 'bar' : 'line', vals, st, 10, unit, names, { tickNums: true }) });
+    pr.push({ title: '{読|よ}んで みよう', text: (bar ? 'ぼうの {先|さき}' : '{点|てん}') + 'から よこに たどってね。{目|め}もりは 0、' + st + '、' + (st * 2) + '、' + (st * 3) + '… と ' + st + 'ずつ ふえるよ。2{番|ばん}めは <b>' + ex + '</b> だよ。',
+      chart: introChart(bar ? 'bar' : 'line', vals, st, 10, unit, names, { tickNums: true, hi: [1], val: true }) });
+  }
+  pr.push(practice);
+  return pr;
 }
 
 /* --- タイムアタック --- */
@@ -2255,8 +2349,14 @@ function afterSelf0(ok, type, pick) {
   outPush({
     id: uid(), kind: 'answer', at: Date.now(), roundId: me.roundId, name: me.name, mode: 'self', genre: q.g, level: q.level,
     q: q.text, kindName: kindName(q), correct: q.answerP, pick: pick, ok: ok, ml: ok ? '' : type,
-    how: howName(ST.ch ? ST.ch.length : 0), src: src, sec: Math.round((Date.now() - ST.qStart) / 1000)
+    how: howName(ST.ch ? ST.ch.length : 0), src: src, sec: Math.round((Date.now() - ST.qStart) / 1000), step: stepOf(q)
   });
+  // 練習の問題は、解いた数・レベルの上下・習得には数えない
+  if (src === 'れんしゅう') {
+    D.count--; g.n--; if (ok) { D.correct--; g.correct--; }
+    if (D.prac) D.prac.left--;
+    sendSnap(); return;
+  }
   if (src === 'タイムアタック') { if (ok) D.ta.correct++; D.ta.n++; sendSnap(); return; }
   if (!ok) g.types[type] = (g.types[type] || 0) + 1;
   if (src === 'たまに') {
@@ -2358,13 +2458,15 @@ function showQuestion(q, ch) {
   show('quiz');
   if (rd.mode === 'all') { swap('prog', (ST.qi + 1) + ' / ' + ST.Q.length); $('timer').classList.add('hidden'); }
   else swap('prog', R(D.ta ? 'せいかい ' + D.ta.correct : (D.count + 1) + '{問|もん}め'));
-  var tag = swap('gTag', R(G.nameS + '　レベル' + q.level + (D && D.src === 'たまに' ? '　たしかめ' : '')));
+  var prac = rd.mode !== 'all' && D && D.src === 'れんしゅう';
+  if (prac) swap('prog', R('れんしゅう ' + (3 - D.prac.left) + ' / 2'));
+  var tag = swap('gTag', R(G.nameS + '　レベル' + q.level + (D && D.src === 'たまに' ? '　たしかめ' : '') + (prac ? '　れんしゅう' : '')));
   tag.classList.toggle('ta', !!(D && D.ta));
   swap('meChip', esc(me.name || ''));
   swap('qPrompt', R(promptOf(G, q)));
   swap('qVisual', R(G.render(q, {})));
   var fb = swap('feedback', ''); fb.classList.add('hidden');
-  var easy = G.levels[q.level - 1].hint;
+  var easy = G.levels[q.level - 1].hint || prac;
   swap('hintArea', easy ? R('<div class="hintrow"><button id="hintBtn" class="hintbtn">ヒント</button></div>') : '');
   if ($('hintBtn')) $('hintBtn').addEventListener('click', function () { unlockAudio(); showHelp(); });
   var html;
@@ -2501,14 +2603,17 @@ function endAllRound() {
     res.forEach(function (r) { if (!r) return; if (r.ok) correct++; else if (r.ml && !r.na) mist[r.ml] = (mist[r.ml] || 0) + 1; });
     var rd0 = ST.round || {}, lastI = 0;
     res.forEach(function (r, i) { if (r) lastI = i; });
-    var tp = topType(mist), q0 = qAt(rd0, 0).q, q1 = qAt(rd0, lastI).q;
-    outPush({ id: uid(), kind: 'finish', at: Date.now(), roundId: me.roundId, name: me.name, mode: 'all', per: [{ genre: q0.g, start: q0.level, end: q1.level, n: ST.Q.length, correct: correct, top: tp.t ? tp.t + '（' + tp.n + '回）' : '' }] });
+    var firstI = -1, done = 0;
+    res.forEach(function (r, i) { if (r && !r.na) { done++; if (firstI < 0) firstI = i; } });
+    var tp = topType(mist), q0 = qAt(rd0, Math.max(0, firstI)).q, q1 = qAt(rd0, lastI).q;
+    outPush({ id: uid(), kind: 'finish', at: Date.now(), roundId: me.roundId, name: me.name, mode: 'all', per: [{ genre: q0.g, start: q0.level, end: q1.level, n: done, correct: correct, top: tp.t ? tp.t + '（' + tp.n + '回）' : '' }] });
     me.fin = true; saveMe();
     flushOutbox();
   }
   var n = ST.Q.length, res2 = me.res || [], c = res2.filter(function (r) { return r && r.ok; }).length;
-  swap('score', R(n + '{問|もん}のうち <b>' + c + '</b> {問|もん} せいかい'));
-  swap('resMsg', R(c === n ? '{全部|ぜんぶ} せいかい！ すごいね。' : 'よく がんばったね。'));
+  var nd = res2.filter(function (r) { return r && !r.na; }).length;
+  swap('score', R((nd < n ? '{答|こた}えた ' : '') + nd + '{問|もん}のうち <b>' + c + '</b> {問|もん} せいかい'));
+  swap('resMsg', R(nd > 0 && c === nd ? '{全部|ぜんぶ} せいかい！ すごいね。' : 'よく がんばったね。'));
   var li = '';
   for (var i = 0; i < n; i++) {
     var r = res2[i], q = qAt(ST.round || {}, i).q;
@@ -2563,7 +2668,7 @@ function initStudent() {
 <script>
 /* ==================== 先生画面 ==================== */
 var T = { settings: null, rosters: [], guests: [], url: '', round: null, members: [], sets: {}, viewKey: '', reveal: false, qView: true, pollTimer: null, shownQ: '', qrFor: '', cfg: { genre: 'bou', group: '', rows: [] } };
-var DEF_T = { mode: 'all', genres: ['bou'], level: 3, levelMode: 'all', count: 5, minutes: 10, order: 'seq', answer: 'four', autoLv: true, up: 3, down: 2, master: 20, sometimes: true, rate: 20, ta: true, taSec: 60, next: true, flagN: 3, sound: true, kana: 'ruby', guide: 'first', join: 'roster', roster: '', useCode: false };
+var DEF_T = { mode: 'all', genres: ['bou'], level: 3, levelMode: 'all', count: 5, minutes: 10, order: 'seq', answer: 'four', autoLv: true, up: 3, down: 2, master: 20, sometimes: true, rate: 20, ta: true, taSec: 60, next: true, flagN: 3, sound: true, kana: 'ruby', guide: 'first', intro: 'first', join: 'roster', roster: '', useCode: false };
 var LIMITS = { level: [1, 6], count: [1, 30], minutes: [1, 60], up: [1, 10], down: [1, 10], master: [3, 50], rate: [5, 50], taSec: [20, 300], flagN: [2, 10] };
 var ANS_CYCLE = ['', 'four', 'two', 'input'];
 function setNetT(ok) { $('tNet').classList.toggle('hidden', ok); }
@@ -2975,7 +3080,7 @@ function renderLevels() {
     return '<div class="gcol"><h3>' + G.name + '</h3><ol>' + G.levels.map(function (L, i) {
       var ex = [], prev = null;
       for (var n = 0; n < 2; n++) { var q = G.make(i + 1, prev); prev = q; ex.push(noRuby(q.prompt) + '（答え ' + q.answerP + '）'); }
-      return '<li><b>レベル' + (i + 1) + '</b>' + esc(L.t) + '<span class="ex">例：' + esc(ex.join(' / ')) + '</span></li>';
+      return '<li><b>レベル' + (i + 1) + '</b>' + esc(L.t) + (L.intro ? '<span class="ex">ひとりずつでは、このレベルに入るときに「説明と練習」が出ます（' + (L.intro === 'ijou' ? '以上・以下' : '1目もりは ' + L.step) + 'の説明と、練習2問）。</span>' : '') + '<span class="ex">例：' + esc(ex.join(' / ')) + '</span></li>';
     }).join('') + '</ol></div>';
   }).join('');
 }
@@ -2990,11 +3095,65 @@ function loadRecords() {
     var sums = (d.sums || []).map(function (x) {
       return '<tr><td>' + esc(x.at) + '</td><td>' + esc(x.name) + '</td><td>' + esc(x.mode) + '</td><td>' + esc(x.genre) + '</td><td>' + lvChange(x.lv0, x.lv1) + '</td><td>' + esc(x.correct) + ' / ' + esc(x.n) + '（' + esc(x.rate) + '）</td><td style="font-size:13px">' + esc(x.mist) + '</td><td>' + (x.mastered ? '<span class="mst">習得</span>' : '') + '</td></tr>';
     }).join('');
-    swap('recOut', '<h2 style="margin-top:14px">回ごとの記録（新しい順。「回ごとの記録」タブ）</h2><p class="note">レベルの「2→3」は、その回のはじめとおわりのレベルです。1問ごとの記録は「記録」タブにあり、問題の型（値を読む・ちがい など）と答え方も残ります。</p>' +
+    T.anaRows = d.rows || [];
+    swap('recOut', '<h2 style="margin-top:14px">生徒×問題の型の正答率（「記録」タブの直近3000行）</h2>' +
+      '<div class="ana-ctl"><div class="seg" id="anaG">' + GENRE_ORDER.map(function (k, i) { return '<button data-v="' + esc(GENRES[k].name) + '"' + (i === 0 ? ' class="on"' : '') + '>' + esc(GENRES[k].name) + '</button>'; }).join('') + '</div>' +
+      '<div class="seg" id="anaP"><button data-v="0" class="on">すべて</button><button data-v="7">この7日</button><button data-v="30">この30日</button></div>' +
+      '<div class="seg" id="anaS"><button data-v="kind" class="on">問題の型ごと</button><button data-v="step">1目もりの大きさごと</button></div>' +
+      '<label style="font-size:15px"><input type="checkbox" id="anaGuest" checked style="width:22px;height:22px;vertical-align:middle"> ゲストを入れない</label></div>' +
+      '<div id="anaOut"></div><p class="note">数字は「正解 / 答えた数」。正答率が50%未満は赤、80%未満は黄、80%以上は緑です。練習（出し方「れんしゅう」）は入れていません。「ちがい③」は①②③をまとめています。「1目もりの大きさごと」には、表だけの問題と、この列を足す前の記録は入りません。</p>' +
+      '<h2 style="margin-top:14px">回ごとの記録（新しい順。「回ごとの記録」タブ）</h2><p class="note">レベルの「2→3」は、その回のはじめとおわりのレベルです。1問ごとの記録は「記録」タブにあり、問題の型（値を読む・ちがい など）と答え方も残ります。</p>' +
       '<div class="tblwrap"><table class="mt"><thead><tr><th>日時</th><th>名前</th><th>進め方</th><th>ジャンル</th><th>レベル</th><th>正解</th><th>多かったまちがい</th><th>習得</th></tr></thead><tbody>' + (sums || '<tr><td colspan="8" class="subc">まだ記録がありません。</td></tr>') + '</tbody></table></div>' +
       '<h2 style="margin-top:18px">生徒ごと・ジャンルごとのまちがいの型（「記録」タブの直近3000行）</h2>' +
       '<div class="tblwrap"><table class="mt"><thead><tr><th>名前</th><th>ジャンル</th><th>まちがい</th><th>まちがいの型（回数）</th></tr></thead><tbody>' + (mist || '<tr><td colspan="4" class="subc">まだ記録がありません。</td></tr>') + '</tbody></table></div>');
+    ['anaG', 'anaP', 'anaS'].forEach(function (id) {
+      $(id).addEventListener('click', function (e) {
+        var b = e.target.closest('button'); if (!b) return;
+        $(id).querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); });
+        drawAna();
+      });
+    });
+    $('anaGuest').addEventListener('change', drawAna);
+    drawAna();
   }).catch(function (e) { swap('recOut', '<p class="note">' + esc(errText(e, '読み込めませんでした。もう一度押してください。')) + '</p>'); });
+}
+// 生徒×問題の型（または1目もりの大きさ）の正答率の表
+var ANA_ORDER = ['くらべる', '値を読む', '一番多い', '一番少ない', '一番高い', '一番低い', 'ちがい①（色）', 'ちがい②（点線）', 'ちがい③', '合わせる', 'ちがい', '以上', '以下', '一番上がった', '一番下がった'];
+function anaOn(id) { var b = $(id).querySelector('button.on'); return b ? b.dataset.v : ''; }
+function drawAna() {
+  var g = anaOn('anaG'), days = +anaOn('anaP'), by = anaOn('anaS'), noGuest = $('anaGuest').checked;
+  var since = days ? Date.now() - days * 86400000 : 0;
+  var cells = {}, names = [], cols = [], tot = {};
+  (T.anaRows || []).forEach(function (r) {
+    var name = r[0], kind = String(r[2]).split('-')[0], ok = r[3], at = r[4], step = r[5], src = r[6];
+    if (r[1] !== g || src === 'れんしゅう') return;
+    if (noGuest && /^ゲスト/.test(name)) return;
+    if (since && at && at < since) return;
+    if (by === 'step' && !step) return;
+    var c = by === 'step' ? '1目もり ' + step : kind;
+    if (!c) return;
+    if (names.indexOf(name) < 0) names.push(name);
+    if (cols.indexOf(c) < 0) cols.push(c);
+    var k = name + '\t' + c;
+    cells[k] = cells[k] || [0, 0]; cells[k][0] += ok; cells[k][1]++;
+    tot[name] = tot[name] || [0, 0]; tot[name][0] += ok; tot[name][1]++;
+  });
+  if (!names.length) { swap('anaOut', '<p class="note">この条件の記録はありません。</p>'); return; }
+  names.sort();
+  cols.sort(function (a, b) {
+    var ia = ANA_ORDER.indexOf(a), ib = ANA_ORDER.indexOf(b);
+    if (by === 'step') return a.localeCompare(b, 'ja', { numeric: true });
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+  var cell = function (v) {
+    if (!v) return '<td class="c">－</td>';
+    var p = Math.round(v[0] / v[1] * 100);
+    return '<td class="c ' + (p < 50 ? 'lo' : p < 80 ? 'mid' : 'hi') + '">' + v[0] + ' / ' + v[1] + '<br>' + p + '%</td>';
+  };
+  var html = '<div class="tblwrap"><table class="mt ana"><thead><tr><th>名前</th><th>全体</th>' + cols.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+    names.map(function (n) { return '<tr><td><b>' + esc(n) + '</b></td>' + cell(tot[n]) + cols.map(function (c) { return cell(cells[n + '\t' + c]); }).join('') + '</tr>'; }).join('') +
+    '</tbody></table></div>';
+  swap('anaOut', html);
 }
 
 /* --- 使い方（先生） --- */
@@ -3004,10 +3163,10 @@ function teacherGuide() {
     text: '<ol><li>「設定」で <b>進め方</b>（みんなで／ひとりずつ）、<b>ジャンル</b>（棒グラフ・折れ線グラフ）、<b>答え方</b>（4択・2択・記述）などを選び、<b>「この設定で受付を始める」</b>を押します。</li>' +
       '<li>QRコードが出ます。<b>「QRコードを大きく表示」</b>で教室の大きな画面に映し、生徒のiPadで読み取ります（「ふつうの表示にもどす」でもどります）。</li>' +
       '<li><b>みんなで</b>：全員がそろったら<b>「1問目を出す」</b>。グラフと問題だけの大きな画面になるので、そのまま映せます。答えた人数を見て<b>「つぎの問題へ」</b>。途中でむずかしさを変えたいときは、<b>「つぎのレベルへ」「前のレベルへ」</b>を押すと、つぎの問題からレベルが変わります（いま出している問題は変わりません）。<b>「正解と答えの分かれ方を表示する」</b>でみんなで答え合わせができます（グラフに答えの場所と数が出ます）。</li>' +
-      '<li><b>ひとりずつ</b>：生徒は自分で進みます。レベルは自動に上下します（上限・下限はありません）。いちばん上のレベルで続けて正解すると<b>「習得」</b>になり、<b>「つぎのジャンルへ」</b>が「進む」なら次のジャンルに進みます。終えるときは<b>「この回を終える」</b>。</li>' +
+      '<li><b>ひとりずつ</b>：生徒は自分で進みます。レベルは自動に上下します（上限・下限はありません）。「以上・以下」「1目もりが2・5」のレベルに入るときは、短い説明と練習2問が出ます（設定の<b>「説明と練習」</b>で、はじめてだけ・そのレベルに入るたび・出さない を選べます）。いちばん上のレベルで続けて正解すると<b>「習得」</b>になり、<b>「つぎのジャンルへ」</b>が「進む」なら次のジャンルに進みます。終えるときは<b>「この回を終える」</b>。</li>' +
       '<li><b>答え方を生徒ごとに変える</b>ときは、<b>「生徒ごとの設定を開く」</b>の〈答え方〉を押して、4択・2択・記述を選び、<b>「生徒ごとの設定を保存する」</b>を押します（「先生の設定」のままなら、受付で選んだ答え方になります）。レベルや、生徒ごとに出すジャンル（〈出すジャンル〉：棒グラフだけ・折れ線グラフだけ・両方）も、ここで決められます。</li>' +
       '<li>終わった生徒は「おわったよ」の画面で待ちます。<b>「生徒の画面に結果を出す」</b>を押すと、生徒の画面に結果が出ます。</li>' +
-      '<li>記録はスプレッドシートの「記録」「回ごとの記録」タブに残ります。<b>「スプレッドシートの記録を読み込む」</b>で、ここでも見られます。</li></ol>'
+      '<li>記録はスプレッドシートの「記録」「回ごとの記録」タブに残ります。<b>「スプレッドシートの記録を読み込む」</b>で、ここでも見られます。いちばん上の表で、生徒ごとに、問題の型ごと（または1目もりの大きさごと）の正答率が見られます。</li></ol>'
   }], true, null);
 }
 

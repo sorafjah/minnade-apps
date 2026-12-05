@@ -14,7 +14,7 @@ const SHEET_CONF = '生徒設定';
 const SHEET_LOG = '記録';
 const SHEET_SUM = '回ごとの記録';
 const HEAD_CONF = ['名前', 'ジャンル', '出す', 'レベル', '自動調整', '答え方', '習得', '習得した日', 'タイムアタック最高', '前回のレベル'];
-const HEAD_LOG = ['日時', '回ID', '名前', '進め方', 'ジャンル', 'レベル', '出し方', '問題の型', '問題', '正しい答え', '答え', '正誤', 'まちがいの型', '答え方', 'かかった秒数'];
+const HEAD_LOG = ['日時', '回ID', '名前', '進め方', 'ジャンル', 'レベル', '出し方', '問題の型', '問題', '正しい答え', '答え', '正誤', 'まちがいの型', '答え方', 'かかった秒数', '1目もりの大きさ'];
 const HEAD_SUM = ['日時', '回ID', '名前', '進め方', 'ジャンル', 'はじめのレベル', 'おわりのレベル', '解いた数', '正解数', '正答率', '多かったまちがい', '習得'];
 const CACHE_SEC = 21600; // 6時間
 
@@ -37,7 +37,7 @@ const DEFAULT_SETTINGS = {
   mode: 'all', genres: ['bou'], level: 3, levelMode: 'all', count: 5,
   minutes: 10, order: 'seq', answer: 'four',
   autoLv: true, up: 3, down: 2, master: 20, sometimes: true, rate: 20, ta: true, taSec: 60, next: true, flagN: 3,
-  sound: true, kana: 'ruby', guide: 'first', join: 'roster', roster: '', useCode: false
+  sound: true, kana: 'ruby', guide: 'first', intro: 'first', join: 'roster', roster: '', useCode: false
 };
 
 /* ========== 画面 ========== */
@@ -289,6 +289,7 @@ function sanitize_(s) {
   d.sound = d.sound !== false;
   d.kana = d.kana === 'hira' ? 'hira' : 'ruby';
   d.guide = d.guide === 'every' ? 'every' : 'first';
+  d.intro = ['first', 'every', 'off'].indexOf(d.intro) >= 0 ? d.intro : 'first';
   d.join = ['roster', 'chara', 'guest'].indexOf(d.join) >= 0 ? d.join : 'roster';
   d.roster = String(d.roster || '');
   d.useCode = d.useCode === true;
@@ -298,13 +299,15 @@ function sanitize_(s) {
 function pub_(r) {
   if (!r) return null;
   const s = r.settings, o = { id: r.id, prevId: r.prevId || '', status: r.status, curQ: r.curQ, code: !!r.code, startedAt: r.startedAt, showRes: !!r.showRes, plan: r.plan || [] };
-  ['mode', 'genres', 'count', 'minutes', 'order', 'answer', 'autoLv', 'up', 'down', 'master', 'sometimes', 'rate', 'ta', 'taSec', 'next', 'flagN', 'sound', 'kana', 'guide', 'join']
+  ['mode', 'genres', 'count', 'minutes', 'order', 'answer', 'autoLv', 'up', 'down', 'master', 'sometimes', 'rate', 'ta', 'taSec', 'next', 'flagN', 'sound', 'kana', 'guide', 'intro', 'join']
     .forEach(k => { o[k] = s[k]; });
   return o;
 }
 function modeName_(m) { return m === 'self' ? 'ひとりずつ' : 'みんなで'; }
 
-// 回を終えるとき、まだまとめを書いていない「みんなで」の生徒の分を、キャッシュから書く
+// 回を終えるとき、まだまとめを書いていない「みんなで」の生徒の分を書く
+//   解いた数は、出した問題の数ではなく、その生徒が答えた数にする
+//   キャッシュが消えていても（6時間より長く開いたままの回など）、「記録」タブから数える
 function endRound_(r) {
   r.status = 'ended';
   r.endedAt = Date.now();
@@ -313,29 +316,121 @@ function endRound_(r) {
   const mem = getJSON_('MEM', []);
   if (!mem.length) return;
   const c = cache_(), keys = mem.map(m => stKey_(r.id, m.name)), got = c.getAll(keys);
+  const done = sumNames_(r.id);
+  let logBy = null;
   const rows = [], put = {};
   mem.forEach((m, i) => {
     let s = null;
     try { s = got[keys[i]] ? JSON.parse(got[keys[i]]) : null; } catch (err) { s = null; }
-    if (!s || s.sumd) return;
-    s.sumd = true; put[keys[i]] = JSON.stringify(s);
-    let correct = 0; const mist = {};
-    Object.keys(s.ans || {}).forEach(q => { const a = s.ans[q]; if (a[1]) correct++; else if (a[2]) mist[a[2]] = (mist[a[2]] || 0) + 1; });
-    const mx = GENRES[r.settings.genres[0]].max, pl = r.plan || [];
-    const lvAt = q => Math.max(1, Math.min(mx, (parseInt(m.lv, 10) || 1) + (q >= 0 ? (pl[q] || 0) : 0)));
-    rows.push(sumRow_(r.id, 'all', m.name, r.settings.genres[0], lvAt(r.curQ >= 0 ? 0 : -1), lvAt(r.curQ), r.settings.count, correct, mist, ''));
+    if ((s && s.sumd) || done[m.name]) return;
+    let n = 0, correct = 0, lv0 = '', lv1 = '';
+    const mist = {};
+    if (s && Object.keys(s.ans || {}).length) {
+      const qs = Object.keys(s.ans).map(Number).sort((a, b) => a - b);
+      qs.forEach(q => { const a = s.ans[q]; n++; if (a[1]) correct++; else if (a[2]) mist[a[2]] = (mist[a[2]] || 0) + 1; });
+      const mx = GENRES[r.settings.genres[0]].max, pl = r.plan || [];
+      const lvAt = q => Math.max(1, Math.min(mx, (parseInt(m.lv, 10) || 1) + (pl[q] || 0)));
+      lv0 = lvAt(qs[0]); lv1 = lvAt(qs[qs.length - 1]);
+    } else {
+      if (!logBy) logBy = roundLog_(r.id);
+      const L = logBy[m.name];
+      if (!L) return;
+      n = L.n; correct = L.correct; lv0 = L.lv0; lv1 = L.lv1;
+      Object.assign(mist, L.mist);
+    }
+    if (!n) return;
+    if (s) { s.sumd = true; put[keys[i]] = JSON.stringify(s); }
+    rows.push(sumRow_(r.id, 'all', m.name, r.settings.genres[0], lv0, lv1, n, correct, mist, ''));
   });
   if (rows.length) appendRows_(sheet_(SHEET_SUM, HEAD_SUM), rows);
   if (Object.keys(put).length) c.putAll(put, CACHE_SEC);
+}
+// 「回ごとの記録」に、この回のまとめがもうある生徒の名前
+function sumNames_(rid) {
+  const sh = ss_().getSheetByName(SHEET_SUM), out = {};
+  if (!sh || sh.getLastRow() < 2) return out;
+  const v = sh.getDataRange().getValues(), h = v[0].map(x => String(x).trim());
+  const ri = h.indexOf('回ID'), ni = h.indexOf('名前');
+  if (ri < 0 || ni < 0) return out;
+  for (let i = 1; i < v.length; i++) if (String(v[i][ri]).trim() === rid) out[String(v[i][ni]).trim()] = true;
+  return out;
+}
+// 「記録」タブから、この回の生徒ごとの答えた数・正解数・まちがいの型・はじめとおわりのレベルを数える
+function roundLog_(rid) {
+  const sh = ss_().getSheetByName(SHEET_LOG), out = {};
+  if (!sh || sh.getLastRow() < 2) return out;
+  const v = sh.getDataRange().getValues(), h = v[0].map(x => String(x).trim());
+  const col = k => h.indexOf(k);
+  const ri = col('回ID'), ni = col('名前'), oi = col('正誤'), mi = col('まちがいの型'), li = col('レベル');
+  if (ri < 0 || ni < 0) return out;
+  for (let i = 1; i < v.length; i++) {
+    if (String(v[i][ri]).trim() !== rid) continue;
+    const ok = String(v[i][oi]).trim();
+    if (ok === '－') continue;
+    const name = String(v[i][ni]).trim();
+    const L = out[name] || (out[name] = { n: 0, correct: 0, mist: {}, lv0: '', lv1: '' });
+    L.n++;
+    if (ok === '○') L.correct++;
+    else { const ml = mi >= 0 ? String(v[i][mi]).trim() : ''; if (ml) L.mist[ml] = (L.mist[ml] || 0) + 1; }
+    const lv = li >= 0 ? v[i][li] : '';
+    if (L.lv0 === '') L.lv0 = lv;
+    L.lv1 = lv;
+  }
+  return out;
+}
+// 前の版で書いた「回ごとの記録」の「みんなで」の行を、「記録」タブから数えなおす（エディタで一度だけ実行）
+//   解いた数を答えた数にし、まとめの行がない生徒の行を足す。ひとりずつの行はそのまま
+function fixSummary() {
+  const log = ss_().getSheetByName(SHEET_LOG);
+  if (!log || log.getLastRow() < 2) return;
+  const v = log.getDataRange().getValues(), h = v[0].map(x => String(x).trim());
+  const ri = h.indexOf('回ID'), ni = h.indexOf('名前'), mi = h.indexOf('進め方'), gi = h.indexOf('ジャンル'), di = h.indexOf('日時');
+  const rounds = {};
+  for (let i = 1; i < v.length; i++) {
+    if (String(v[i][mi]).trim() !== 'みんなで') continue;
+    const rid = String(v[i][ri]).trim(), name = String(v[i][ni]).trim();
+    const R = rounds[rid] || (rounds[rid] = {});
+    R[name] = { genre: String(v[i][gi]).trim(), at: v[i][di] };
+  }
+  const sh = sheet_(SHEET_SUM, HEAD_SUM);
+  const sv = sh.getDataRange().getValues(), sh0 = sv[0].map(x => String(x).trim());
+  const c = k => sh0.indexOf(k);
+  const have = {}, logs = {};
+  const logOf = rid => logs[rid] || (logs[rid] = roundLog_(rid));
+  for (let i = 1; i < sv.length; i++) {
+    if (String(sv[i][c('進め方')]).trim() !== 'みんなで') continue;
+    const rid = String(sv[i][c('回ID')]).trim(), name = String(sv[i][c('名前')]).trim();
+    const x = logOf(rid)[name] || { n: 0, correct: 0, mist: {}, lv0: sv[i][c('はじめのレベル')], lv1: sv[i][c('おわりのレベル')] };
+    have[rid + '\t' + name] = true;
+    {
+      sv[i][c('解いた数')] = x.n; sv[i][c('正解数')] = x.correct;
+      sv[i][c('正答率')] = x.n ? Math.round(x.correct / x.n * 100) + '%' : '';
+      sv[i][c('はじめのレベル')] = x.lv0; sv[i][c('おわりのレベル')] = x.lv1;
+      sv[i][c('多かったまちがい')] = topOf_(x.mist);
+    }
+  }
+  if (sv.length > 1) sh.getRange(1, 1, sv.length, sv[0].length).setValues(sv);
+  const add = [];
+  Object.keys(rounds).forEach(rid => {
+    const L = logOf(rid);
+    Object.keys(rounds[rid]).forEach(name => {
+      const x = L[name];
+      if (have[rid + '\t' + name] || !x || !x.n) return;
+      const row = sumRow_(rid, 'all', name, '', x.lv0, x.lv1, x.n, x.correct, x.mist, '', rounds[rid][name].at);
+      row['ジャンル'] = rounds[rid][name].genre;
+      add.push(row);
+    });
+  });
+  if (add.length) appendRows_(sh, add);
 }
 function topOf_(mist) {
   let top = '', n = 0;
   Object.keys(mist || {}).forEach(k => { if (mist[k] > n) { top = k; n = mist[k]; } });
   return top ? top + '（' + n + '回）' : '';
 }
-function sumRow_(rid, mode, name, key, lv0, lv1, n, correct, mist, mastered) {
+function sumRow_(rid, mode, name, key, lv0, lv1, n, correct, mist, mastered, at) {
   return {
-    '日時': new Date(), '回ID': rid, '名前': name, '進め方': modeName_(mode), 'ジャンル': GENRES[key] ? GENRES[key].name : key,
+    '日時': at ? new Date(at) : new Date(), '回ID': rid, '名前': name, '進め方': modeName_(mode), 'ジャンル': GENRES[key] ? GENRES[key].name : key,
     'はじめのレベル': lv0, 'おわりのレベル': lv1, '解いた数': n, '正解数': correct,
     '正答率': n ? Math.round(correct / n * 100) + '%' : '', '多かったまちがい': typeof mist === 'string' ? mist : topOf_(mist), '習得': mastered || ''
   };
@@ -436,7 +531,7 @@ function api_submit(items) {
     const logRows = [], sumRows = [];
     let conf = null;
     const cf = () => conf || (conf = readConf_());
-    const newIds = {};
+    const newIds = {}, sumDone = {};
     items.forEach((it, i) => {
       if (seen[idKeys[i]]) return;
       newIds[idKeys[i]] = '1';
@@ -451,7 +546,7 @@ function api_submit(items) {
         logRows.push({
           '日時': new Date(it.at || Date.now()), '回ID': it.roundId, '名前': it.name, '進め方': modeName_(it.mode), 'ジャンル': gname,
           'レベル': it.level, '出し方': it.src || '', '問題の型': it.kindName || '', '問題': it.q || '', '正しい答え': it.correct || '', '答え': it.pick || '',
-          '正誤': it.na ? '－' : (it.ok ? '○' : '×'), 'まちがいの型': it.ml || '', '答え方': it.how || '', 'かかった秒数': it.sec
+          '正誤': it.na ? '－' : (it.ok ? '○' : '×'), 'まちがいの型': it.ml || '', '答え方': it.how || '', 'かかった秒数': it.sec, '1目もりの大きさ': it.step || ''
         });
       } else if (it.kind === 'snap') {
         s.snap = it.snap || null;
@@ -459,8 +554,11 @@ function api_submit(items) {
         s.done = true;
         if (s.sumd) return;
         s.sumd = true;
+        // キャッシュが消えたあとに届いたときは、先生が回を終えたときに書いたまとめと重ならないようにする
+        if (!got[k]) { if (!sumDone[it.roundId]) sumDone[it.roundId] = sumNames_(it.roundId); if (sumDone[it.roundId][it.name]) return; }
         (it.per || []).forEach(p => {
-          sumRows.push(sumRow_(it.roundId, it.mode, it.name, p.genre, p.start, p.end, p.n, p.correct, p.top || '', p.mastered ? '○' : ''));
+          if (!p.n) return;
+          sumRows.push(sumRow_(it.roundId, it.mode, it.name, p.genre, p.start, p.end, p.n, p.correct, p.top || '', p.mastered ? '○' : '', it.at));
           if (it.mode === 'self' && GENRES[p.genre] && p.end) patchConf_(cf(), it.name, p.genre, { '前回のレベル': p.end });
         });
       } else if (it.kind === 'master' && GENRES[it.genre]) {
@@ -686,10 +784,20 @@ function api_tRecords() {
     by[k] = by[k] || {};
     by[k][m] = (by[k][m] || 0) + 1;
   });
+  // 生徒×問題の型の表のための、1問ごとのようす（名前・ジャンル・問題の型・正誤・日時・1目もり・出し方）
+  const ci = x => lh.indexOf(x);
+  const ki = ci('問題の型'), oi = ci('正誤'), di = ci('日時'), si = ci('1目もりの大きさ'), pi = ci('出し方');
+  const rows = [];
+  l.rows.forEach(r => {
+    const n = String(r[ni]).trim(), ok = String(r[oi]).trim();
+    if (!n || (ok !== '○' && ok !== '×')) return;
+    const d = r[di] instanceof Date ? r[di].getTime() : 0;
+    rows.push([n, String(r[gi]), ki >= 0 ? String(r[ki]) : '', ok === '○' ? 1 : 0, d, si >= 0 ? String(r[si]) : '', pi >= 0 ? String(r[pi]) : '']);
+  });
   const mist = Object.keys(by).map(k => {
     const items = Object.keys(by[k]).map(t => [t, by[k][t]]).sort((a, b) => b[1] - a[1]);
     const p = k.split('｜');
     return { name: p[0], genre: p[1], total: items.reduce((a, b) => a + b[1], 0), items: items };
   }).sort((a, b) => b.total - a.total);
-  return { sums: sums, mist: mist };
+  return { sums: sums, mist: mist, rows: rows };
 }
